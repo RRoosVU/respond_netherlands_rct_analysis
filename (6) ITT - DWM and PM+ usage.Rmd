@@ -1,0 +1,1980 @@
+---
+title: "ITT - DWM and PM+ usage etc"
+author: "RR"
+date: "2026-03-20"
+output: html_document
+---
+
+
+# Install readr package if not already installed
+# do this for each libary that you will load in the next step
+```{r setup, include=FALSE}
+if (!requireNamespace("tibble", quietly = TRUE)) {
+  install.packages("tibble")
+}
+```
+
+# Load necessary libraries
+```{r}
+library(base)
+library(dplyr)
+library(readr)
+library(readxl)
+library(tidyr)
+library(ggplot2)
+library(lme4)
+library(purrr)
+library(performance)
+library(car)
+library(lmerTest)
+library(stringr)
+library(lubridate)
+library(emmeans)
+library(psych)
+library(stats)
+library(effectsize)
+library(effsize)
+library(patchwork)
+library(psych)
+library(tibble)
+```
+
+# Open a file dialog to select the file manually
+#```{r}
+#file_path <- file.choose()
+#```
+
+# Print the file path
+#```{r}
+#print(file_path)
+#```
+
+# Define the file paths for the datasets
+```{r}
+file_paths <- c(
+  "file path to dataset\merged_t0_t4_data_sumscores_without_excluded_participants.simple.code.csv"
+)
+```
+
+# Lees de dataset in
+```{r}
+summed_data <- read.csv(file_paths[1], header = TRUE)
+```
+
+# Bekijk de geladen dataset
+```{r}
+#View(summed_data)
+```
+
+# View the columns of the data to verify
+```{r}
+#print(colnames(summed_data))
+```
+
+# ##################################################################################################
+
+# DWM usage
+```{r}
+# Selecteer alleen de unieke deelnemers in de interventiegroep (op basis van T0)
+intervention_group_unique <- summed_data %>%
+  filter(Randomization.Group == "Intervention", Timepoint == "T0")  # T0 zorgt ervoor dat elke deelnemer uniek is
+
+# Maak een factor voor DWM activatie (0 = niet geactiveerd, 1 = geactiveerd)
+intervention_group_unique <- intervention_group_unique %>%
+  mutate(DWM_activated_factor = factor(DWM.activated, levels = c(0,1), labels = c("Niet geactiveerd", "Geactiveerd")))
+
+# Groepeer en tel het aantal deelnemers per activatie en aantal modules voltooid
+dwm_usage_table <- intervention_group_unique %>%
+  group_by(DWM_activated_factor, DWM_modules_completed) %>%
+  summarise(Count = n(), .groups = "drop") %>%
+  mutate(Percentage = round((Count / sum(Count)) * 100, 1))  # Bereken percentage
+
+# Voeg een totaalrij toe (DWM_modules_completed als NA om type mismatch te voorkomen)
+total_row <- dwm_usage_table %>%
+  summarise(DWM_activated_factor = "Totaal", DWM_modules_completed = NA_integer_, 
+            Count = sum(Count), Percentage = 100.0)
+
+# Combineer de tabel met de totaalrij
+dwm_usage_table <- bind_rows(dwm_usage_table, total_row)
+
+# Print de tabel
+print(dwm_usage_table)
+
+```
+
+
+
+```{r}
+# Selecteer unieke deelnemers in de interventiegroep op T0
+iv_t0 <- summed_data %>%
+  filter(Randomization.Group == "Intervention", Timepoint == "T0") %>%
+  distinct(Castor.Participant.ID, .keep_all = TRUE)
+
+n_intervention <- n_distinct(iv_t0$Castor.Participant.ID)   # Dit zou 109 moeten zijn
+
+# Zet module data van breed naar lang formaat
+dwm_long <- iv_t0 %>%
+  select(Castor.Participant.ID, matches("^completed\\.module\\.[0-5]$")) %>%
+  tidyr::pivot_longer(
+    cols = matches("^completed\\.module\\.[0-5]$"),
+    names_to = "Module",
+    values_to = "Completed"
+  ) %>%
+  mutate(
+    Module = stringr::str_replace(Module, "completed\\.module\\.", ""),  # Verwijder prefix
+    Module = dplyr::case_when(  # Vervang door labels
+      Module == "0" ~ "Module 0 (Introductie)",
+      Module == "1" ~ "Module 1 (Grounding)",
+      Module == "2" ~ "Module 2 (Unhooking)",
+      Module == "3" ~ "Module 3 (Acting on Your Values)",
+      Module == "4" ~ "Module 4 (Being Kind)",
+      Module == "5" ~ "Module 5 (Making Room)",
+      TRUE ~ Module
+    )
+  ) %>%
+  filter(Completed == 1)  # Houd alleen voltooide modules over
+
+# Maak een frequentietabel per module
+dwm_module_summary <- dwm_long %>%
+  group_by(Module) %>%
+  summarise(
+    Count = n_distinct(Castor.Participant.ID),  # aantal unieke deelnemers per module!
+    Percentage = round((Count / n_intervention) * 100, 1),
+    .groups = "drop"
+  )
+
+# Print de tabel
+print(dwm_module_summary)
+
+
+```
+
+
+# PM+ eligibility
+```{r}
+# Selecteer alleen de interventiegroep bij T2
+intervention_group_t2 <- summed_data %>%
+  filter(Randomization.Group == "Intervention", Timepoint == "T2")
+
+# Maak een factor voor K10 categorieën
+intervention_group_t2 <- intervention_group_t2 %>%
+  mutate(K10_category = case_when(
+    is.na(k10_sum_score) ~ "T2 niet ingevuld",
+    k10_sum_score < 15.9 ~ "K10 < 15.9 (not eligible)",
+    k10_sum_score >= 15.9 ~ "K10 > 15.9 (eligible)"
+  ))
+
+# Groepeer en tel het aantal deelnemers per K10-categorie
+k10_usage_table_intervention <- intervention_group_t2 %>%
+  group_by(K10_category) %>%
+  summarise(Count = n(), .groups = "drop") %>%
+  mutate(Percentage = round((Count / sum(Count)) * 100, 1))  # Bereken percentage
+
+# Voeg een totaalrij toe
+total_row_intervention <- k10_usage_table_intervention %>%
+  summarise(K10_category = "Totaal", 
+            Count = sum(Count), 
+            Percentage = 100.0)
+
+# Combineer de tabel met de totaalrij
+k10_usage_table_intervention <- bind_rows(k10_usage_table_intervention, total_row_intervention)
+
+# Print de tabel
+print(k10_usage_table_intervention)
+```
+
+
+```{r}
+# Stap 1: Selecteer de eligible deelnemers (K10 > 15.9 bij T2)
+eligible_participants <- summed_data %>%
+  filter(Randomization.Group == "Intervention", Timepoint == "T2", k10_sum_score > 15.9)
+
+# Stap 2: Deel de groep op in degenen die geen interesse hadden (optie a en b)
+interest_a <- eligible_participants %>%
+  filter(PM.interested.a == 2)  # Geen interesse toen wij ze informeerden
+
+interest_b <- eligible_participants %>%
+  filter(PM.interested.b == 0)  # Geen interesse toen de helper contact opnam
+
+# Stap 3: De overgebleven deelnemers die interesse hadden in PM+ en hun sessies tellen
+remaining_participants <- eligible_participants %>%
+  filter(!(Castor.Participant.ID %in% interest_a$Castor.Participant.ID | Castor.Participant.ID %in% interest_b$Castor.Participant.ID))
+
+# Groepeer en tel het aantal deelnemers per aantal sessies voltooid van de overgebleven deelnemers
+sessions_usage_table <- remaining_participants %>%
+  group_by(PM_sessions_completed) %>%
+  summarise(Count = n(), .groups = "drop") %>%
+  mutate(Percentage = round((Count / nrow(eligible_participants)) * 100, 1)) %>%  # Percentage over alle eligible deelnemers
+  mutate(PM_sessions_completed = as.character(PM_sessions_completed))  # Zet integer om naar character voor compatibiliteit
+
+# Voeg de rijen voor deelnemers zonder interesse toe (ook als character)
+interest_a_table <- data.frame(PM_sessions_completed = "Geen interesse (a)", 
+                               Count = nrow(interest_a), 
+                               Percentage = round((nrow(interest_a) / nrow(eligible_participants)) * 100, 1))
+
+interest_b_table <- data.frame(PM_sessions_completed = "Geen interesse (b)", 
+                               Count = nrow(interest_b), 
+                               Percentage = round((nrow(interest_b) / nrow(eligible_participants)) * 100, 1))
+
+# Voeg een totaalrij toe
+total_row <- data.frame(PM_sessions_completed = "Totaal", 
+                        Count = sum(sessions_usage_table$Count) + nrow(interest_a) + nrow(interest_b), 
+                        Percentage = 100.0)
+
+# Combineer de sessies tabel met de extra rijen voor de geïnteresseerde groepen
+final_sessions_table <- bind_rows(sessions_usage_table, interest_a_table, interest_b_table, total_row)
+
+# Print de tabel
+print(final_sessions_table)
+
+```
+
+
+```{r}
+# Stap 1: Selecteer deelnemers die PM+ zijn gestart (minimaal 1 sessie)
+pm_started_ids <- remaining_participants %>%
+  filter(PM_sessions_completed > 0) %>%
+  pull(Castor.Participant.ID)
+
+# Stap 2: Voeg DWM.helper en PM.helper toe aan deze groep
+pm_helpers <- summed_data %>%
+  filter(Timepoint == "T0") %>%
+  select(Castor.Participant.ID, DWM.helper, PM.helper) %>%
+  filter(Castor.Participant.ID %in% pm_started_ids)
+
+# Stap 3: Vergelijk of DWM.helper en PM.helper gelijk zijn
+pm_helpers <- pm_helpers %>%
+  mutate(
+    Same_helper = case_when(
+      is.na(DWM.helper) | is.na(PM.helper) ~ NA,  # Als één van beide NA is
+      DWM.helper == PM.helper ~ 1,
+      TRUE ~ 0
+    )
+  )
+
+# Stap 4: Samenvatting
+same_helper_summary <- pm_helpers %>%
+  summarise(
+    Total = n(),
+    Same_helper_n = sum(Same_helper, na.rm = TRUE),
+    Different_helper_n = sum(Same_helper == 0, na.rm = TRUE),
+    Missing_info = sum(is.na(Same_helper))
+  ) %>%
+  mutate(
+    Same_helper_pct = round((Same_helper_n / Total) * 100, 1),
+    Different_helper_pct = round((Different_helper_n / Total) * 100, 1)
+  )
+
+# Print de resultaten
+print(same_helper_summary)
+
+
+```
+# dit is van wie startte met pm+
+
+```{r}
+# Markdown: Print deelnemers per groep
+
+# Print deelnemers die geen interesse hadden (optie a)
+cat("\nDeelnemers zonder interesse (a):\n")
+print(interest_a$Castor.Participant.ID)
+
+# Print deelnemers die geen interesse hadden (optie b)
+cat("\nDeelnemers zonder interesse (b):\n")
+print(interest_b$Castor.Participant.ID)
+
+# Print deelnemers per aantal voltooide PM+ sessies
+cat("\nDeelnemers per aantal voltooide PM+ sessies:\n")
+
+# Groepeer deelnemers op aantal sessies en print ID's per categorie
+participants_by_sessions <- remaining_participants %>%
+  group_by(PM_sessions_completed) %>%
+  summarise(Participant_IDs = list(Castor.Participant.ID), .groups = "drop")
+
+# Loop door elke groep en print de ID's
+for (i in seq_len(nrow(participants_by_sessions))) {
+  cat("\nAantal voltooide sessies:", participants_by_sessions$PM_sessions_completed[i], "\n")
+  print(unlist(participants_by_sessions$Participant_IDs[i]))
+}
+```
+
+
+```{r}
+# Stap A: Zet PM+ sessies van breed naar lang formaat,
+#          en converteer van "dd-mm-yyyy" naar Date
+pm_long <- remaining_participants %>%
+  select(Castor.Participant.ID, matches("^PM\\.session\\.[1-5]\\.date$")) %>%
+  pivot_longer(
+    cols = matches("^PM\\.session\\.[1-5]\\.date$"),
+    names_to  = "Session",
+    values_to = "SessionDate"
+  ) %>%
+  filter(!is.na(SessionDate)) %>%  # alleen niet-missende sessies
+  mutate(
+    SessionDate = as.Date(SessionDate, format = "%d-%m-%Y")  # dd-mm-yyyy
+  )
+
+# Stap B: Bepaal voor elke deelnemer de eerste en laatste sessiedatum
+pm_duration <- pm_long %>%
+  group_by(Castor.Participant.ID) %>%
+  summarise(
+    Start_date = min(SessionDate),
+    End_date   = max(SessionDate),
+    Days_duration  = as.numeric(End_date - Start_date) + 1, # Inclusief startdag
+    Weeks_duration = ceiling(Days_duration / 7)            # Afronden naar boven
+  ) %>%
+  ungroup()
+
+# Stap C: Maak een frequentietabel van duur (in weken)
+pm_duration_summary <- pm_duration %>%
+  group_by(Weeks_duration) %>%
+  summarise(
+    Count      = n(),
+    Percentage = round((Count / nrow(pm_duration)) * 100, 1),
+    .groups    = "drop"
+  )
+
+# Eventueel: extra statistieken (min, max, mediaan, etc.)
+pm_duration_stats <- pm_duration %>%
+  filter(!is.na(Weeks_duration)) %>%
+  summarise(
+    n            = n(),
+    min_weeks    = min(Weeks_duration),
+    max_weeks    = max(Weeks_duration),
+    median_weeks = median(Weeks_duration),
+    mean_weeks   = round(mean(Weeks_duration), 2)
+  )
+
+# Print de twee tabellen
+print(pm_duration_summary)
+print(pm_duration_stats)
+
+```
+
+```{r}
+# Stap D: Identificeer deelnemers met NA in Weeks_duration
+na_participants <- pm_duration %>%
+  filter(is.na(Weeks_duration))
+
+# Print de deelnemers met NA in Weeks_duration
+cat("\nDeelnemers met NA in Weeks_duration:\n")
+print(na_participants$Castor.Participant.ID)
+
+# Optioneel: Bekijk hun oorspronkelijke sessiedata om patronen te vinden
+cat("\nSessiedata van deelnemers met NA in Weeks_duration:\n")
+na_sessions <- pm_long %>%
+  filter(Castor.Participant.ID %in% na_participants$Castor.Participant.ID) %>%
+  arrange(Castor.Participant.ID, SessionDate)
+
+# Print de sessiedata per deelnemer
+print(na_sessions)
+
+```
+
+
+
+```{r}
+# Stap A: Zet PM+ sessies van breed naar lang formaat en converteer van "dd-mm-yyyy" naar Date,
+# en filter lege strings weg
+pm_long <- remaining_participants %>%
+  select(Castor.Participant.ID, matches("^PM\\.session\\.[1-5]\\.date$")) %>%
+  pivot_longer(
+    cols = matches("^PM\\.session\\.[1-5]\\.date$"),
+    names_to = "Session",
+    values_to = "SessionDate",
+    values_drop_na = TRUE  # verwijdert rijen met NA
+  ) %>%
+  filter(SessionDate != "") %>%  # verwijder lege strings
+  mutate(SessionDate = as.Date(SessionDate, format = "%d-%m-%Y"))  # dd-mm-yyyy
+
+# Stap B: Tel per deelnemer het aantal ingevulde sessies
+pm_session_counts <- pm_long %>%
+  group_by(Castor.Participant.ID) %>%
+  summarise(Total_sessions = n(), .groups = "drop")
+
+# Debug: Bekijk de verdeling van het aantal sessies
+print(table(pm_session_counts$Total_sessions))
+
+# Stap C: Selecteer de deelnemers die exact 5 sessies hebben voltooid
+pm_complete_ids <- pm_session_counts %>%
+  filter(Total_sessions == 5) %>%
+  pull(Castor.Participant.ID)
+
+# Stap D: Haal de sessiedata op voor alleen die complete deelnemers
+pm_complete <- pm_long %>%
+  filter(Castor.Participant.ID %in% pm_complete_ids)
+
+# Stap E: Bereken voor elke complete deelnemer de duur (eerste en laatste sessiedatum)
+pm_duration_complete <- pm_complete %>%
+  group_by(Castor.Participant.ID) %>%
+  summarise(
+    Start_date = min(SessionDate),
+    End_date   = max(SessionDate),
+    Days_duration  = as.numeric(End_date - Start_date) + 1,  # Inclusief startdag
+    Weeks_duration = ceiling(Days_duration / 7),             # Afronden naar boven
+    .groups = "drop"
+  )
+
+# Stap F: Maak een frequentietabel van de duur (in weken)
+pm_duration_summary <- pm_duration_complete %>%
+  group_by(Weeks_duration) %>%
+  summarise(
+    Count      = n(),
+    Percentage = round((Count / nrow(pm_duration_complete)) * 100, 1),
+    .groups    = "drop"
+  )
+
+# Stap G: Extra statistieken (min, max, mediaan, etc.)
+pm_duration_stats <- pm_duration_complete %>%
+  summarise(
+    n            = n(),
+    min_weeks    = min(Weeks_duration),
+    max_weeks    = max(Weeks_duration),
+    median_weeks = median(Weeks_duration),
+    mean_weeks   = round(mean(Weeks_duration), 2)
+  )
+
+# Stap H: Tel het aantal deelnemers die PM+ niet volledig hebben afgerond
+pm_incomplete_count <- nrow(pm_session_counts) - nrow(pm_duration_complete)
+
+# Print de resultaten
+print(pm_duration_summary)
+print(pm_duration_stats)
+print(paste("Aantal deelnemers die PM+ niet volledig hebben afgerond:", pm_incomplete_count))
+
+```
+
+
+
+# ##################################################################################################
+
+# dwm completers vs non-completers. 
+
+```{r}
+# ---- Helper: mean (SD) formatter ----
+mean_sd <- function(x, digits = 2, na.rm = TRUE) {
+  x <- suppressWarnings(as.numeric(x))
+  m <- mean(x, na.rm = na.rm)
+  s <- sd(x, na.rm = na.rm)
+  sprintf(paste0("%.", digits, "f (%.", digits, "f)"), m, s)
+}
+
+
+# Selecteer unieke interventiegroepdeelnemers uit T0
+dwm_participants <- summed_data %>%
+  filter(Randomization.Group == "Intervention", Timepoint == "T0") %>%
+  mutate(
+    dwm_status = case_when(
+      is.na(DWM.activated) | DWM.activated == 0 ~ "DWM not completed",
+      DWM_modules_completed < 3 ~ "DWM not completed",
+      DWM_modules_completed >= 3 ~ "DWM completed",
+      TRUE ~ NA_character_
+    )
+  )
+
+# Voeg PHQ-ADS en K10 toe op T2, plus baseline en sociodemo’s
+dwm_status_comparison <- dwm_participants %>%
+  select(Castor.Participant.ID, dwm_status, DWM_modules_completed) %>%
+  left_join(
+    summed_data %>%
+      filter(Timepoint == "T2") %>%
+      select(Castor.Participant.ID, phq_ads_sum_score, k10_sum_score) %>%
+      rename(phq_ads_t2 = phq_ads_sum_score, k10_t2 = k10_sum_score),
+    by = "Castor.Participant.ID"
+  ) %>%
+  left_join(
+    summed_data %>%
+      filter(Timepoint == "T0") %>%
+      select(Castor.Participant.ID, age, k10_sum_score, gender = screening_soc.01, education = screening_soc.12) %>%
+      rename(k10_baseline = k10_sum_score),
+    by = "Castor.Participant.ID"
+  ) %>%
+  left_join(
+    summed_data %>%
+      filter(Timepoint == "T1") %>%
+      select(Castor.Participant.ID, phq_ads_sum_score),
+    by = "Castor.Participant.ID"
+  ) %>%
+  rename(phq_ads_baseline = phq_ads_sum_score) %>%
+  mutate(
+    delta_phq_ads = phq_ads_baseline - phq_ads_t2,
+    delta_k10 = k10_baseline - k10_t2
+  )
+
+
+summary_table_dwm <- dwm_status_comparison %>%
+  group_by(dwm_status) %>%
+  summarise(
+    N = n(),
+    PHQ_ADS_baseline = mean_sd(phq_ads_baseline),
+    PHQ_ADS_T2 = mean_sd(phq_ads_t2),
+    K10_baseline = mean_sd(k10_baseline),
+    K10_T2 = mean_sd(k10_t2),
+    delta_PHQ_ADS = mean_sd(delta_phq_ads),
+    delta_K10 = mean_sd(delta_k10),
+    Age = mean_sd(age),
+    DWM_modules = mean_sd(DWM_modules_completed),
+    .groups = "drop"
+  )
+
+print(summary_table_dwm)
+
+```
+
+```{r}
+t_test_results_dwm <- dwm_status_comparison %>%
+  filter(dwm_status %in% c("DWM completed", "DWM not completed")) %>%
+  select(dwm_status,
+         phq_ads_baseline,
+         phq_ads_t2,
+         k10_baseline,
+         k10_t2,
+         delta_phq_ads,
+         delta_k10,
+         age,
+         DWM_modules_completed) %>%
+  pivot_longer(-dwm_status, names_to = "variable", values_to = "value") %>%
+  group_by(variable) %>%
+  summarise(
+    mean_completed = round(mean(value[dwm_status == "DWM completed"], na.rm = TRUE), 2),
+    mean_not_completed = round(mean(value[dwm_status == "DWM not completed"], na.rm = TRUE), 2),
+    t_statistic = t.test(value ~ dwm_status)$statistic,
+    p_value = t.test(value ~ dwm_status)$p.value,
+    p_formatted = case_when(
+      p_value < .001 ~ "< .001",
+      p_value < .01 ~ "< .01",
+      p_value < .05 ~ "< .05",
+      TRUE ~ paste0("= ", round(p_value, 3))
+    ),
+    .groups = "drop"
+  )
+
+print(t_test_results_dwm)
+
+
+
+```
+
+
+```{r}
+gender_table_dwm <- dwm_status_comparison %>%
+  filter(!is.na(gender)) %>%
+  mutate(
+    gender_label = case_when(
+      gender == 1 ~ "Female",
+      gender == 2 ~ "Male",
+      gender == 3 ~ "Other",
+      TRUE ~ NA_character_
+    )
+  ) %>%
+  count(dwm_status, gender_label) %>%
+  group_by(dwm_status) %>%
+  mutate(total = sum(n), percentage = round(100 * n / total, 1)) %>%
+  select(dwm_status, gender = gender_label, n, percentage)
+
+print(gender_table_dwm)
+
+
+```
+
+```{r}
+gender_fisher_matrix_dwm <- dwm_status_comparison %>%
+  filter(!is.na(gender) & !is.na(dwm_status)) %>%
+  mutate(
+    gender_label = case_when(
+      gender == 1 ~ "Female",
+      gender == 2 ~ "Male",
+      gender == 3 ~ "Other",
+      TRUE ~ NA_character_
+    )
+  ) %>%
+  count(dwm_status, gender_label) %>%
+  pivot_wider(names_from = dwm_status, values_from = n, values_fill = 0) %>%
+  column_to_rownames("gender_label") %>%
+  as.matrix()
+
+fisher.test(gender_fisher_matrix_dwm)
+
+```
+
+```{r}
+# Education frequentietabel
+education_table_dwm <- dwm_status_comparison %>%
+  filter(!is.na(education)) %>%
+  mutate(
+    education_label = case_when(
+      education == 0 ~ "No education",
+      education == 1 ~ "Primary Education",
+      education == 2 ~ "Secondary Education",
+      education == 3 ~ "Professional Education",
+      education == 4 ~ "University degree",
+      TRUE ~ NA_character_
+    )
+  ) %>%
+  count(dwm_status, education_label) %>%
+  group_by(dwm_status) %>%
+  mutate(total = sum(n), percentage = round(100 * n / total, 1)) %>%
+  select(dwm_status, education = education_label, n, percentage)
+
+print(education_table_dwm)
+```
+
+```{r}
+# Fisher's test
+education_fisher_matrix_dwm <- dwm_status_comparison %>%
+  filter(!is.na(education) & !is.na(dwm_status)) %>%
+  mutate(
+    education_label = case_when(
+      education == 0 ~ "No education",
+      education == 1 ~ "Primary Education",
+      education == 2 ~ "Secondary Education",
+      education == 3 ~ "Professional Education",
+      education == 4 ~ "University degree",
+      TRUE ~ NA_character_
+    )
+  ) %>%
+  count(dwm_status, education_label) %>%
+  pivot_wider(names_from = dwm_status, values_from = n, values_fill = 0) %>%
+  column_to_rownames("education_label") %>%
+  as.matrix()
+
+fisher.test(education_fisher_matrix_dwm)
+
+```
+
+# ##################################################################################################
+
+# pm+ eligible participants: geen interesse+no show+drop-out vs pm+ completer analyses:
+
+# Lees de dataset in
+```{r}
+summed_data <- read.csv(file_paths[1], header = TRUE)
+```
+
+```{r}
+# 1. Selecteer eligible interventie-deelnemers bij T2
+eligible_participants <- summed_data %>%
+  filter(Randomization.Group == "Intervention", Timepoint == "T2", k10_sum_score > 15.9)
+
+# 2. Bepaal wie 'PM+ not completed' zijn (geen interesse of 0–3 sessies)
+no_interest_ids <- bind_rows(interest_a, interest_b) %>%
+  distinct(Castor.Participant.ID) %>%
+  pull(Castor.Participant.ID)
+
+few_sessions_ids <- summed_data %>%
+  filter(Randomization.Group == "Intervention", Timepoint == "T2", PM_sessions_completed %in% c(0,1,2,3)) %>%
+  distinct(Castor.Participant.ID) %>%
+  pull(Castor.Participant.ID)
+
+eligible_participants <- eligible_participants %>%
+  mutate(pm_status = case_when(
+    Castor.Participant.ID %in% c(no_interest_ids, few_sessions_ids) ~ "PM+ not completed",
+    PM_sessions_completed %in% c(4,5) ~ "PM+ completed",
+    TRUE ~ NA_character_
+  ))
+
+# 3. Voeg PHQ-ADS en K10 toe op T2, plus sociodemographics en baseline scores
+pm_status_comparison <- eligible_participants %>%
+  select(Castor.Participant.ID, pm_status, phq_ads_sum_score, k10_sum_score, DWM_modules_completed) %>%
+  rename(phq_ads_t2 = phq_ads_sum_score, k10_t2 = k10_sum_score) %>%
+  left_join(
+    # Leeftijd en K10 baseline uit T0
+    summed_data %>%
+      filter(Timepoint == "T0") %>%
+      select(Castor.Participant.ID, age, k10_sum_score, gender = screening_soc.01, education = screening_soc.12) %>%
+      rename(k10_baseline = k10_sum_score),
+    by = "Castor.Participant.ID"
+  ) %>%
+  left_join(
+    # PHQ-ADS baseline, gender en education uit T1
+    summed_data %>%
+      filter(Timepoint == "T1") %>%
+      select(
+        Castor.Participant.ID,
+        phq_ads_sum_score,
+      ),
+    by = "Castor.Participant.ID"
+  ) %>%
+  rename(phq_ads_baseline = phq_ads_sum_score) %>%
+  # Bereken verandering in PHQ-ADS en K10 van baseline naar T2
+  mutate(
+    delta_phq_ads = phq_ads_baseline - phq_ads_t2,
+    delta_k10 = k10_baseline - k10_t2
+  )
+
+# 4. Functie om mean (SD) te berekenen
+mean_sd <- function(x) {
+  m <- round(mean(x, na.rm = TRUE), 2)
+  s <- round(sd(x, na.rm = TRUE), 2)
+  paste0(m, " (", s, ")")
+}
+
+# 5. Maak samenvattingstabel
+summary_table <- pm_status_comparison %>%
+  group_by(pm_status) %>%
+  summarise(
+    N = n(),
+    PHQ_ADS_baseline = mean_sd(phq_ads_baseline),
+    PHQ_ADS_T2 = mean_sd(phq_ads_t2),
+    K10_baseline = mean_sd(k10_baseline),
+    K10_T2 = mean_sd(k10_t2),
+    delta_PHQ_ADS = mean_sd(delta_phq_ads),
+    delta_K10 = mean_sd(delta_k10),
+    Age = mean_sd(age),
+    DWM_modules = mean_sd(DWM_modules_completed),
+    .groups = "drop"
+  )
+
+# 6. Print de tabel
+print(summary_table)
+
+```
+
+```{r}
+# 7. T-toetsen tussen groepen
+
+# Maak een lange versie van de dataset (met alleen complete waarden per variabele)
+t_test_results <- pm_status_comparison %>%
+  filter(pm_status %in% c("PM+ not completed", "PM+ completed")) %>%
+  select(pm_status,
+         phq_ads_baseline,
+         phq_ads_t2,
+         k10_baseline,
+         k10_t2,
+         delta_phq_ads,
+         delta_k10,
+         age,
+         DWM_modules_completed) %>%
+  pivot_longer(-pm_status, names_to = "variable", values_to = "value") %>%
+  group_by(variable) %>%
+  summarise(
+    mean_completed = mean(value[pm_status == "PM+ completed"], na.rm = TRUE),
+    mean_not_completed = mean(value[pm_status == "PM+ not completed"], na.rm = TRUE),
+    t_statistic = t.test(value ~ pm_status)$statistic,
+    p_value = t.test(value ~ pm_status)$p.value,
+    .groups = "drop"
+  )
+
+# Bekijk de resultaten
+print(t_test_results)
+
+```
+
+```{r}
+
+# 3. Maak de gender-tabel
+gender_table <- pm_status_comparison %>%
+  filter(!is.na(gender)) %>%
+  mutate(
+    gender_label = case_when(
+      gender == 1 ~ "Female",
+      gender == 2 ~ "Male",
+      gender == 3 ~ "Other",
+      TRUE ~ NA_character_
+    )
+  ) %>%
+  count(pm_status, gender_label) %>%
+  group_by(pm_status) %>%
+  mutate(
+    total = sum(n),
+    percentage = round(100 * n / total, 1)
+  ) %>%
+  select(pm_status, gender = gender_label, n, percentage)
+
+# 4. Print de tabel
+print(gender_table)
+
+
+
+
+```
+
+```{r}
+# Maak kruistabel van gender x pm_status
+gender_fisher_matrix <- pm_status_comparison %>%
+  filter(!is.na(gender) & !is.na(pm_status)) %>%
+  mutate(
+    gender_label = case_when(
+      gender == 1 ~ "Female",
+      gender == 2 ~ "Male",
+      gender == 3 ~ "Other",
+      TRUE ~ NA_character_
+    )
+  ) %>%
+  count(pm_status, gender_label) %>%
+  pivot_wider(names_from = pm_status, values_from = n, values_fill = 0) %>%
+  column_to_rownames("gender_label") %>%
+  as.matrix()
+
+# Voer Fisher's Exact Test uit
+gender_fisher_test <- fisher.test(gender_fisher_matrix)
+
+# Resultaat
+print(gender_fisher_test)
+
+```
+
+
+```{r}
+
+# 2. Controleer of education is toegevoegd (optioneel)
+unique(pm_status_comparison$education)
+
+# 3. Maak de education-tabel
+education_table <- pm_status_comparison %>%
+  filter(!is.na(education)) %>%
+  mutate(
+    education_label = case_when(
+      education == 0 ~ "No education",
+      education == 1 ~ "Primary Education",
+      education == 2 ~ "Secondary Education",
+      education == 3 ~ "Professional Education",
+      education == 4 ~ "University degree",
+      TRUE ~ NA_character_
+    )
+  ) %>%
+  count(pm_status, education_label) %>%
+  group_by(pm_status) %>%
+  mutate(
+    total = sum(n),
+    percentage = round(100 * n / total, 1)
+  ) %>%
+  select(pm_status, education = education_label, n, percentage)
+
+# 4. Print de tabel
+print(education_table)
+
+```
+
+
+```{r}
+# Maak kruistabel van education x pm_status
+education_fisher_matrix <- pm_status_comparison %>%
+  filter(!is.na(education) & !is.na(pm_status)) %>%
+  mutate(
+    education_label = case_when(
+      education == 0 ~ "No education",
+      education == 1 ~ "Primary Education",
+      education == 2 ~ "Secondary Education",
+      education == 3 ~ "Professional Education",
+      education == 4 ~ "University degree",
+      TRUE ~ NA_character_
+    )
+  ) %>%
+  count(pm_status, education_label) %>%
+  pivot_wider(names_from = pm_status, values_from = n, values_fill = 0) %>%
+  column_to_rownames("education_label") %>%
+  as.matrix()
+
+# Voer Fisher's Exact Test uit
+education_fisher_test <- fisher.test(education_fisher_matrix)
+
+# Resultaat
+print(education_fisher_test)
+
+```
+
+# ##################################################################################################
+
+# K10 subgroepen, likely well-moderate distress vs severe distress
+```{r}
+library(dplyr)
+library(tidyr)
+
+## 1. baseline-groepen (interventie, T1) -----------------
+recode_k10_binary <- function(x){
+  case_when(
+    is.na(x)                 ~ "Missing",
+    between(x,16,29)         ~ "Low to moderate distress",
+    between(x,30,50)         ~ "Severe distress",
+    TRUE                     ~ "Outside range")
+}
+
+baseline_int <- summed_data %>%                                   # alleen interventiegroep
+  filter(Timepoint == "T1", Randomization.Group == "Intervention") %>% 
+  mutate(k10_binary_category = recode_k10_binary(k10_baseline_score)) %>% 
+  select(Castor.Participant.ID, k10_binary_category)
+
+orig_n <- baseline_int %>% count(k10_binary_category, name = "Original_n")
+
+## 2. T2-gegevens interventie ------------------------------------
+t2_int <- summed_data %>% 
+  filter(Timepoint == "T2", Randomization.Group == "Intervention") %>% 
+  select(Castor.Participant.ID, k10_sum_score,
+         PM.interested.a, PM.interested.b, PM_sessions_completed)
+
+## 3. Status-klasse toekennen ------------------------------------
+#   (NA-veilig: eerst alles als “Missing T2”, daarna overschrijven als er T2-data is)
+baseline_int <- baseline_int %>% 
+  left_join(t2_int, by = "Castor.Participant.ID") %>% 
+  mutate(
+    status = case_when(
+      is.na(k10_sum_score)                     ~ "Missing T2",
+      k10_sum_score < 15.9                     ~ "Not eligible (K10 < 15.9)",
+      PM.interested.a == 2 | PM.interested.b==0~ "No interest in PM+",
+      PM_sessions_completed %in% 0:2           ~ "0–2 PM+ sessions",
+      PM_sessions_completed >= 4               ~ "≥4 PM+ sessions",
+      TRUE                                     ~ "Other")
+  )
+
+## 4. Aantallen & percentages t.o.v. Original_n -------------------
+status_counts <- baseline_int %>% 
+  group_by(k10_binary_category, status) %>% 
+  summarise(Count = n(), .groups = "drop") %>% 
+  filter(status %in% c("Missing T2",
+                       "Not eligible (K10 < 15.9)",
+                       "No interest in PM+",
+                       "0–2 PM+ sessions",
+                       "≥4 PM+ sessions"))
+
+status_pct <- status_counts %>% 
+  left_join(orig_n, by = "k10_binary_category") %>% 
+  mutate(Cell = paste0(Count, " (", round(100*Count/Original_n,1), "%)")) %>% 
+  select(k10_binary_category, status, Cell) %>% 
+  pivot_wider(names_from = status, values_from = Cell,
+              values_fill = "0 (0.0%)")
+
+## 5. Total_n (alles behalve Missing T2) -------------------------
+total_n <- baseline_int %>% 
+  filter(status != "Missing T2") %>% 
+  count(k10_binary_category, name = "Total_n") %>% 
+  mutate(Total = paste0(Total_n, " (100%)"))
+
+## 6. Eindtabel ---------------------------------------------------
+final_tbl <- orig_n %>% 
+  left_join(status_pct, by = "k10_binary_category") %>% 
+  left_join(total_n,  by = "k10_binary_category") %>% 
+  select(k10_binary_category, Original_n,
+         `Missing T2`,
+         `No interest in PM+`,
+         `Not eligible (K10 < 15.9)`,
+         `0–2 PM+ sessions`,
+         `≥4 PM+ sessions`,
+         Total_n, Total)
+
+print(final_tbl, n = Inf)
+
+```
+
+# verschil tussen de twee K10 groepen op 'missing T2' (missing vs ingevuld)
+```{r}
+library(dplyr)
+
+## ----------------- 1. Bepaal K10-categorie interventiegroep ------------
+recode_k10_binary <- function(x){
+  dplyr::case_when(
+    is.na(x) ~ "Missing",
+    dplyr::between(x, 16, 29) ~ "Low to moderate distress",
+    dplyr::between(x, 30, 50) ~ "Severe distress",
+    TRUE ~ "Outside range"
+  )
+}
+
+# baseline (T1) interventie-deelnemers + K10-groep
+baseline_int <- summed_data %>% 
+  filter(Timepoint == "T1", Randomization.Group == "Intervention") %>% 
+  mutate(k10_binary_category = recode_k10_binary(k10_baseline_score)) %>% 
+  select(Castor.Participant.ID, k10_binary_category)
+
+# T2-data aanhaken
+t2_int <- summed_data %>% 
+  filter(Timepoint == "T2", Randomization.Group == "Intervention") %>% 
+  select(Castor.Participant.ID, k10_sum_score)
+
+# Data combineren en markeren of T2 is ingevuld
+dat <- baseline_int %>% 
+  left_join(t2_int, by = "Castor.Participant.ID") %>% 
+  filter(k10_binary_category %in% c("Low to moderate distress", "Severe distress")) %>% 
+  mutate(MissingT2 = ifelse(is.na(k10_sum_score), 1, 0))
+
+## ----------------- 2. Aantallen en percentages per groep ----------------
+missing_tbl <- dat %>% 
+  group_by(k10_binary_category) %>% 
+  summarise(
+    Missing   = sum(MissingT2),
+    Completed = sum(1 - MissingT2),
+    n         = n(),
+    pct_missing = round(100 * Missing / n, 1),
+    .groups = "drop"
+  )
+
+print(missing_tbl)
+
+## ----------------- 3. Chi-kwadraattoets (i.p.v. Fisher) -----------------
+mat <- as.matrix(missing_tbl[, c("Missing", "Completed")])
+rownames(mat) <- missing_tbl$k10_binary_category
+print(mat)
+
+chisq.test(mat, correct = FALSE)
+
+```
+
+# verschil tussen de twee K10 groepen op 'Not eligible (K10 < 15.9)' (not eligible vs eligible van wie het heeft ingevuld, missing niet meegenomen)
+```{r}
+library(dplyr)
+
+# Definieer recode functie als je die nog niet hebt:
+recode_k10_binary <- function(x){
+  dplyr::case_when(
+    is.na(x) ~ "Missing",
+    dplyr::between(x, 16, 29) ~ "Low to moderate distress",
+    dplyr::between(x, 30, 50) ~ "Severe distress",
+    TRUE ~ "Outside range"
+  )
+}
+
+# Stap 1: baselinegroep bepalen bij T1
+baseline_groups <- summed_data %>%
+  filter(Randomization.Group == "Intervention", Timepoint == "T1") %>%
+  mutate(k10_binary_category = recode_k10_binary(k10_baseline_score)) %>%   # <-- deze regel toevoegen!
+  select(Castor.Participant.ID, k10_binary_category)
+
+# Stap 2: T2 K10-score (enkel interventiegroep)
+t2_scores <- summed_data %>%
+  filter(Randomization.Group == "Intervention", Timepoint == "T2") %>%
+  select(Castor.Participant.ID, k10_sum_score) %>%
+  filter(!is.na(k10_sum_score)) %>%
+  mutate(Eligibility = ifelse(k10_sum_score < 15.9, "NotEligible", "Eligible"))
+
+# Stap 3: Merge baselinegroep met T2-eligibility
+merged <- baseline_groups %>%
+  inner_join(t2_scores, by = "Castor.Participant.ID")
+
+# Stap 4: Tabel bouwen
+table_noteligible <- merged %>%
+  group_by(k10_binary_category, Eligibility) %>%
+  summarise(n = n(), .groups = "drop") %>%
+  tidyr::pivot_wider(names_from = Eligibility, values_from = n, values_fill = 0)
+
+# Controleer tabel
+print(table_noteligible)
+
+# Stap 5: Chi-square of Fisher test
+mat <- table_noteligible %>%
+  select(NotEligible, Eligible) %>%
+  as.matrix() %>%
+  t()
+
+# Test uitvoeren
+if (any(mat < 5)) {
+  fisher.test(mat)
+} else {
+  chisq.test(mat)
+}
+
+
+```
+
+# verschil tussen de twee K10 groepen op 'No interest in PM+' (dus vs wel interesse; zonder missing en zonder not eligible)
+```{r}
+library(dplyr)
+
+# Definieer recode functie als je die nog niet bovenin je script hebt
+recode_k10_binary <- function(x){
+  dplyr::case_when(
+    is.na(x) ~ "Missing",
+    dplyr::between(x, 16, 29) ~ "Low to moderate distress",
+    dplyr::between(x, 30, 50) ~ "Severe distress",
+    TRUE ~ "Outside range"
+  )
+}
+
+# Stap 1: baselinegroep bepalen bij T1 mét recode
+baseline_groups <- summed_data %>%
+  filter(Randomization.Group == "Intervention", Timepoint == "T1") %>%
+  mutate(k10_binary_category = recode_k10_binary(k10_baseline_score)) %>%
+  select(Castor.Participant.ID, k10_binary_category)
+# Stap 2: Interesse en K10-score op T2
+t2_info <- summed_data %>%
+  filter(Randomization.Group == "Intervention", Timepoint == "T2") %>%
+  filter(!is.na(k10_sum_score), k10_sum_score >= 15.9) %>%  # Alleen eligible
+  mutate(
+    InterestStatus = case_when(
+      PM.interested.a == 2 | PM.interested.b == 0 ~ "NoInterest",
+      TRUE ~ "Interest"
+    )
+  ) %>%
+  select(Castor.Participant.ID, InterestStatus)
+
+# Stap 3: Merge baseline met T2-status
+merged <- baseline_groups %>%
+  inner_join(t2_info, by = "Castor.Participant.ID")
+
+# Stap 4: Tabel bouwen
+table_interest <- merged %>%
+  group_by(k10_binary_category, InterestStatus) %>%
+  summarise(n = n(), .groups = "drop") %>%
+  tidyr::pivot_wider(names_from = InterestStatus, values_from = n, values_fill = 0)
+
+print(table_interest)
+
+# Stap 5: Chi-square of Fisher test
+mat <- table_interest %>%
+  select(NoInterest, Interest) %>%
+  as.matrix() %>%
+  t()
+
+# Test uitvoeren
+if (any(mat < 5)) {
+  fisher.test(mat)
+} else {
+  chisq.test(mat)
+}
+
+```
+
+# verschil 0-2 sessies (vs >=4 sessies, dus dit is dezelfde code) - van wie interesse heeft
+```{r}
+# Definieer recode functie als je die nog niet hebt
+recode_k10_binary <- function(x){
+  dplyr::case_when(
+    is.na(x) ~ "Missing",
+    dplyr::between(x, 16, 29) ~ "Low to moderate distress",
+    dplyr::between(x, 30, 50) ~ "Severe distress",
+    TRUE ~ "Outside range"
+  )
+}
+
+pm_sessions_df <- summed_data %>%
+  filter(Randomization.Group == "Intervention", Timepoint == "T2") %>%
+  filter(!is.na(k10_sum_score), k10_sum_score >= 15.9) %>%  # eligible
+  filter(PM.interested.a == 1 | PM.interested.b == 1) %>%   # interested
+  filter(!is.na(PM_sessions_completed)) %>%                 # PM+ ingevuld
+  mutate(
+    k10_binary_category = recode_k10_binary(k10_baseline_score),   # <--- recode toevoegen!
+    SessionGroup = case_when(
+      PM_sessions_completed %in% 0:2 ~ "Low attendance (0–2)",
+      PM_sessions_completed >= 4 ~ "High attendance (≥4)",
+      TRUE ~ NA_character_
+    )
+  ) %>%
+  filter(!is.na(SessionGroup)) %>%
+  select(Castor.Participant.ID, k10_binary_category, SessionGroup)
+
+
+# Tabel maken
+table_sessions <- table(pm_sessions_df$k10_binary_category, pm_sessions_df$SessionGroup)
+
+# Print de kruistabel
+print(table_sessions)
+
+# Fisher's exact test
+fisher.test(table_sessions)
+
+```
+
+# PM+ completers vs non-completers (=geen interesse óf 0–2 sessies; Mensen die niet eligible zijn of geen T2-data hebben, vallen buiten deze analyse.)
+```{r}
+library(dplyr)
+library(tidyr)
+
+# 1. Definieer de binaire K10-categorie op baseline
+recode_k10_binary <- function(x){
+  dplyr::case_when(
+    is.na(x) ~ NA_character_,
+    dplyr::between(x, 16, 29) ~ "Low to moderate distress",
+    dplyr::between(x, 30, 50) ~ "Severe distress",
+    TRUE ~ NA_character_
+  )
+}
+
+# 2. Haal baseline K10-categorie op voor interventiegroep (T1)
+baseline_k10 <- summed_data %>%
+  filter(Randomization.Group == "Intervention", Timepoint == "T1") %>%
+  mutate(k10_binary_category = recode_k10_binary(k10_baseline_score)) %>%
+  select(Castor.Participant.ID, k10_binary_category)
+
+# 3. Haal T2-informatie op (K10-score, interesse, PM+ sessies)
+t2_pm <- summed_data %>%
+  filter(Randomization.Group == "Intervention", Timepoint == "T2") %>%
+  select(Castor.Participant.ID, k10_sum_score,
+         PM.interested.a, PM.interested.b, PM_sessions_completed)
+
+# 4. Combineer en definieer PM+ status
+pm_status_data <- baseline_k10 %>%
+  left_join(t2_pm, by = "Castor.Participant.ID") %>%
+  filter(!is.na(k10_sum_score), k10_sum_score >= 15.9) %>%  # Alleen eligible
+  mutate(
+    pm_status = case_when(
+      PM.interested.a == 2 | PM.interested.b == 0 ~ "Non-completer",
+      PM_sessions_completed %in% 0:2             ~ "Non-completer",
+      PM_sessions_completed >= 4                 ~ "Completer",
+      TRUE                                       ~ NA_character_
+    )
+  ) %>%
+  filter(pm_status %in% c("Completer", "Non-completer"),
+         k10_binary_category %in% c("Low to moderate distress", "Severe distress"))
+
+# 5. Maak een kruistabel
+pm_table <- table(pm_status_data$k10_binary_category, pm_status_data$pm_status)
+print(pm_table)
+
+# 6. Voer een Fisher's exact test of chi-kwadraattoets uit
+if (any(pm_table < 5)) {
+  fisher.test(pm_table)
+} else {
+  chisq.test(pm_table)
+}
+
+```
+
+# ========================
+
+# DWM deelname tussen de twee groepen (completers vs non-completers)
+```{r}
+library(dplyr)
+
+# 1. Recodeer K10 in twee groepen en bepaal completer‐status
+dwm_k10_data <- summed_data %>%
+  filter(Randomization.Group == "Intervention", Timepoint == "T0") %>%
+  mutate(
+    k10_binary_category = case_when(
+      between(k10_baseline_score, 16, 29) ~ "Low to moderate distress",
+      between(k10_baseline_score, 30, 50) ~ "Severe distress",
+      TRUE                                ~ NA_character_
+    ),
+    # ≥3 modules ⇒ completer, anders (incl. NA) non_completer
+    DWM_completer = case_when(
+      DWM_modules_completed >= 3 ~ 1,
+      TRUE                       ~ 0
+    )
+  ) %>%
+  filter(!is.na(k10_binary_category))
+
+# 2. Samenvatting: aantallen, percentages
+dwm_summary_completers <- dwm_k10_data %>%
+  group_by(k10_binary_category) %>%
+  summarise(
+    n               = n(),
+    Completers      = sum(DWM_completer == 1),
+    Non_completers  = sum(DWM_completer == 0),
+    pct_completers  = round(100 * Completers / n, 1),
+    .groups         = "drop"
+  )
+
+print(dwm_summary_completers)
+
+# 3. Bouw 2×2‐tabel voor de test
+table_dwm <- table(
+  Group     = dwm_k10_data$k10_binary_category,
+  Completer = dwm_k10_data$DWM_completer
+)
+colnames(table_dwm) <- c("Non_completers", "Completers")
+print(table_dwm)
+
+# 4. Chi-kwadraattoets met controle op verwachte waarden
+chi <- chisq.test(table_dwm, correct = TRUE)
+
+if (all(chi$expected >= 5)) {
+  print(chi)
+} else {
+  message("⚠️ Chi-square test niet betrouwbaar omdat sommige verwachte waarden < 5 zijn.")
+  print(round(chi$expected, 2))
+}
+
+
+```
+
+```{r}
+library(dplyr)
+
+# 1. Gemiddeld aantal modules en SD per K10-groep
+dwm_summary_modules <- dwm_k10_data %>%
+  group_by(k10_binary_category) %>%
+  summarise(
+    n             = n(),
+    mean_modules  = round(mean(DWM_modules_completed, na.rm = TRUE), 2),
+    sd_modules    = round(sd(DWM_modules_completed,   na.rm = TRUE), 2),
+    .groups       = "drop"
+  )
+
+print(dwm_summary_modules)
+
+
+# 2. Vergelijking met onafhankelijke t-test
+t_test_modules <- t.test(
+  DWM_modules_completed ~ k10_binary_category,
+  data = dwm_k10_data,
+  var.equal = FALSE  # Welch’s versie
+)
+print(t_test_modules)
+
+
+```
+
+
+# ##################################################################################################
+
+# PHQ-ADS trends per PM+ geschiktheidsgroep (ITT)
+
+# spaghetti plot van de 10 die niet eligible waren:
+```{r}
+# ---- Spaghetti plot PHQ-ADS T1–T4 voor 'Not eligible' deelnemers ----
+library(ggplot2)
+library(dplyr)
+
+# Stap 1: Vind de 10 niet-eligible deelnemers (op basis van K10 op T2)
+not_eligible_ids <- summed_data %>%
+  filter(Randomization.Group == "Intervention", Timepoint == "T2", k10_sum_score < 15.9) %>%
+  pull(Castor.Participant.ID) %>%
+  unique()
+
+# Stap 2: Verzamel PHQ-ADS scores op T1–T4 voor deze deelnemers
+phqads_spaghetti <- summed_data %>%
+  filter(Randomization.Group == "Intervention",
+         Castor.Participant.ID %in% not_eligible_ids,
+         Timepoint %in% c("T1", "T2", "T3", "T4")) %>%
+  select(Castor.Participant.ID, Timepoint, phq_ads_sum_score) %>%
+  mutate(Timepoint = factor(Timepoint, levels = c("T1", "T2", "T3", "T4")))
+
+# Stap 3: Spaghetti plot
+ggplot(phqads_spaghetti, aes(x = Timepoint, y = phq_ads_sum_score, group = Castor.Participant.ID)) +
+  geom_line(color = "#d95f02", alpha = 0.6, size = 1) +
+  geom_point(color = "#d95f02", size = 2) +
+  labs(
+    title = "Individual PHQ-ADS scores over time (Not eligible for PM+)",
+    subtitle = "n = 10; Each line represents one participant",
+    x = "Timepoint",
+    y = "PHQ-ADS score"
+  ) +
+  theme_minimal(base_size = 14)
+
+```
+# het lijken er maar 9, wie zijn het?
+```{r}
+unique(phqads_spaghetti$Castor.Participant.ID)
+
+```
+# hebben ze echt allemaal een tijdpunt?
+```{r}
+table(phqads_spaghetti$Timepoint, phqads_spaghetti$Castor.Participant.ID)
+
+```
+# wat zijn hun scores? zo kan ik kijken naar overlap:
+```{r}
+# Print de PHQ-ADS scores per deelnemer per tijdpunt
+phqads_scores_wide <- phqads_spaghetti %>%
+  tidyr::pivot_wider(
+    names_from = Timepoint,
+    values_from = phq_ads_sum_score
+  )
+
+print(phqads_scores_wide, n = 15)
+
+```
+
+```{r}
+library(dplyr)
+library(tidyr)
+
+# Stap 1: Filter alleen interventiegroep en tijdpunten T1-T4
+intervention_t1_t4 <- summed_data %>%
+  filter(Randomization.Group == "Intervention", Timepoint %in% c("T1", "T2", "T3", "T4"))
+
+# Stap 2: Maak PM+ eligibility variabele o.b.v. K10 score op T2
+pm_eligibility <- summed_data %>%
+  filter(Randomization.Group == "Intervention", Timepoint == "T2") %>%
+  select(Castor.Participant.ID, k10_sum_score) %>%
+  mutate(PMplus_eligibility = case_when(
+    is.na(k10_sum_score) ~ NA_character_,
+    k10_sum_score < 15.9 ~ "Not eligible (K10 < 15.9)",
+    k10_sum_score >= 15.9 ~ "Eligible (K10 ≥ 15.9)"
+  ))
+
+# Stap 3: Voeg de eligibility info toe aan T1-T4 subset
+intervention_t1_t4 <- intervention_t1_t4 %>%
+  left_join(pm_eligibility, by = "Castor.Participant.ID")
+
+# Stap 4: Samenvatting van PHQ-ADS scores per groep en tijdpunt (nu met T1 + 95% CI)
+phqads_trends <- intervention_t1_t4 %>%
+  filter(!is.na(PMplus_eligibility)) %>%
+  group_by(PMplus_eligibility, Timepoint) %>%
+  summarise(
+    N = sum(!is.na(phq_ads_sum_score)),
+    Mean = mean(phq_ads_sum_score, na.rm = TRUE),
+    SD = sd(phq_ads_sum_score, na.rm = TRUE),
+    Min = min(phq_ads_sum_score, na.rm = TRUE),
+    Max = max(phq_ads_sum_score, na.rm = TRUE),
+    SE = SD / sqrt(N),
+    t_crit = qt(0.975, df = N - 1),
+    CI_low = Mean - t_crit * SE,
+    CI_high = Mean + t_crit * SE,
+    .groups = "drop"
+  ) %>%
+  mutate(Timepoint = factor(Timepoint, levels = c("T1", "T2", "T3", "T4")))
+
+# Herstructureren van de tabel: eligibility-status als kolommen
+phqads_wide <- phqads_trends %>%
+  pivot_wider(
+    names_from = PMplus_eligibility,
+    values_from = c(N, Mean, SD, Min, Max, SE, CI_low, CI_high),
+    names_glue = "{PMplus_eligibility}_{.value}"
+  )
+
+# Bekijk de brede tabel
+print(phqads_wide)
+
+#View(phqads_wide)
+```
+
+```{r}
+library(lme4)
+library(lmerTest)
+library(emmeans)
+
+# Filter interventiegroep en alleen deelnemers met eligibility info
+intervention_lmm_data <- summed_data %>%
+  filter(Randomization.Group == "Intervention", Timepoint %in% c("T2", "T3", "T4")) %>%
+  left_join(
+    summed_data %>%
+      filter(Randomization.Group == "Intervention", Timepoint == "T2") %>%
+      select(Castor.Participant.ID, k10_sum_score) %>%
+      mutate(PMplus_eligibility = case_when(
+        is.na(k10_sum_score) ~ NA_character_,
+        k10_sum_score < 15.9 ~ "Not eligible",
+        k10_sum_score >= 15.9 ~ "Eligible"
+      )),
+    by = "Castor.Participant.ID"
+  ) %>%
+  filter(!is.na(PMplus_eligibility))
+
+# Zet variabelen als factor
+intervention_lmm_data$Timepoint <- factor(intervention_lmm_data$Timepoint, levels = c("T2", "T3", "T4"))
+intervention_lmm_data$PMplus_eligibility <- factor(intervention_lmm_data$PMplus_eligibility)
+
+# Lineair mixed model met random intercept per deelnemer
+lmm <- lmer(phq_ads_sum_score ~ Timepoint * PMplus_eligibility + (1 | Castor.Participant.ID), data = intervention_lmm_data)
+summary(lmm)
+
+# Estimated marginal means
+emm <- emmeans(lmm, ~ Timepoint * PMplus_eligibility)
+pairs(emm, simple = "each")
+
+```
+
+
+```{r}
+library(ggplot2)
+
+# Zet Timepoint in de juiste volgorde (nu ook T1!)
+phqads_wide$Timepoint <- factor(phqads_wide$Timepoint, levels = c("T1", "T2", "T3", "T4"))
+
+# Plot
+ggplot(phqads_wide, aes(x = Timepoint)) +
+  # Lijn en punten voor Eligible
+  geom_line(aes(y = `Eligible (K10 ≥ 15.9)_Mean`, group = 1, color = "Eligible"), size = 1.2) +
+  geom_point(aes(y = `Eligible (K10 ≥ 15.9)_Mean`, color = "Eligible"), size = 3) +
+  geom_errorbar(aes(ymin = `Eligible (K10 ≥ 15.9)_Mean` - `Eligible (K10 ≥ 15.9)_SD`,
+                    ymax = `Eligible (K10 ≥ 15.9)_Mean` + `Eligible (K10 ≥ 15.9)_SD`,
+                    color = "Eligible"), width = 0.1) +
+  
+  # Lijn en punten voor Not eligible
+  geom_line(aes(y = `Not eligible (K10 < 15.9)_Mean`, group = 1, color = "Not eligible"), 
+            linetype = "dashed", size = 1.2) +
+  geom_point(aes(y = `Not eligible (K10 < 15.9)_Mean`, color = "Not eligible"), 
+             size = 3, shape = 17) +
+  geom_errorbar(aes(ymin = `Not eligible (K10 < 15.9)_Mean` - `Not eligible (K10 < 15.9)_SD`,
+                    ymax = `Not eligible (K10 < 15.9)_Mean` + `Not eligible (K10 < 15.9)_SD`,
+                    color = "Not eligible"), width = 0.1) +
+
+  scale_color_manual(values = c("Eligible" = "#1b9e77", "Not eligible" = "#d95f02")) +
+  labs(
+    title = "PHQ-ADS over time by PM+ eligibility",
+    x = "Timepoint",
+    y = "Mean PHQ-ADS score",
+    color = "PM+ eligibility"
+  ) +
+  theme_minimal(base_size = 14) +
+  theme(legend.position = "bottom")
+
+
+```
+
+# figure above is with SD, below with 95%CI
+```{r phqads_plot_side_by_side, fig.width=14, fig.height=6}
+# ---- Final combined PHQ-ADS plot: black/white, styled time labels, legend on top ----
+library(dplyr)
+library(tidyr)
+library(stringr)
+library(ggplot2)
+library(patchwork)
+library(cowplot)
+library(grid)
+
+# 1) Tijdlabels instellen
+time_labels <- c(
+  "T1" = expression(atop(italic(t)[1], "(baseline)")),
+  "T2" = expression(atop(italic(t)[2], "(post-DWM)")),
+  "T3" = expression(atop(italic(t)[3], "(post-PM+)")),
+  "T4" = expression(atop(italic(t)[4], "(follow-up)"))
+)
+
+# 2) Not eligible ids op basis van K10 op T2
+not_eligible_ids <- summed_data %>%
+  filter(Randomization.Group == "Intervention",
+         Timepoint == "T2",
+         k10_sum_score < 15.9) %>%
+  distinct(Castor.Participant.ID) %>%
+  pull(Castor.Participant.ID)
+
+# 3) PHQ-ADS T1–T4 voor deze deelnemers (spaghetti-data)
+phqads_spaghetti <- summed_data %>%
+  filter(Randomization.Group == "Intervention",
+         Castor.Participant.ID %in% not_eligible_ids,
+         Timepoint %in% c("T1", "T2", "T3", "T4")) %>%
+  select(Castor.Participant.ID, Timepoint, phq_ads_sum_score) %>%
+  mutate(Timepoint = factor(Timepoint, levels = c("T1", "T2", "T3", "T4")))
+
+n_spaghetti <- phqads_spaghetti %>%
+  distinct(Castor.Participant.ID) %>%
+  nrow()
+
+# 4) Gemiddelden en 95% CI per eligibility en tijdpunt
+intervention_t1_t4 <- summed_data %>%
+  filter(Randomization.Group == "Intervention",
+         Timepoint %in% c("T1", "T2", "T3", "T4"))
+
+pm_eligibility <- summed_data %>%
+  filter(Randomization.Group == "Intervention", Timepoint == "T2") %>%
+  select(Castor.Participant.ID, k10_sum_score) %>%
+  mutate(PMplus_eligibility = case_when(
+    is.na(k10_sum_score) ~ NA_character_,
+    k10_sum_score < 15.9 ~ "Not eligible",
+    k10_sum_score >= 15.9 ~ "Eligible"
+  ))
+
+intervention_t1_t4 <- intervention_t1_t4 %>%
+  left_join(pm_eligibility, by = "Castor.Participant.ID")
+
+phqads_trends <- intervention_t1_t4 %>%
+  filter(!is.na(PMplus_eligibility)) %>%
+  group_by(PMplus_eligibility, Timepoint) %>%
+  summarise(
+    N = sum(!is.na(phq_ads_sum_score)),
+    Mean = mean(phq_ads_sum_score, na.rm = TRUE),
+    SD = sd(phq_ads_sum_score, na.rm = TRUE),
+    SE = SD / sqrt(N),
+    t_crit = qt(0.975, df = N - 1),
+    CI_low = Mean - t_crit * SE,
+    CI_high = Mean + t_crit * SE,
+    .groups = "drop"
+  ) %>%
+  mutate(Timepoint = factor(Timepoint, levels = c("T1", "T2", "T3", "T4")))
+
+phqads_long_for_plot <- phqads_trends %>%
+  mutate(Group = PMplus_eligibility)
+
+# 5) Plot B: individuele lijnen (not eligible)
+p_spaghetti <- ggplot(phqads_spaghetti,
+                      aes(x = Timepoint, y = phq_ads_sum_score,
+                          group = Castor.Participant.ID)) +
+  geom_line(color = "black", alpha = 0.6, linewidth = 1) +
+  geom_point(color = "black", size = 3) +
+  labs(
+    title = "B",
+    x = NULL,
+    y = "Mean PHQ-ADS score"
+  ) +
+  scale_x_discrete(labels = time_labels) +
+  scale_y_continuous(limits = c(0, 35), breaks = seq(0, 35, 5)) +
+  theme_minimal(base_size = 16) +
+  theme(
+    legend.position = "none",
+    plot.title = element_text(hjust = 0.5, face = "bold", size = 17),
+    plot.title.position = "panel",
+    axis.text.x = element_text(size = 13, margin = margin(t = 6))
+  )
+
+# 6) Plot A: gemiddelden per eligibility met 95% CI
+p_summary <- ggplot(phqads_long_for_plot,
+                    aes(x = Timepoint, y = Mean, group = Group)) +
+  geom_line(aes(linetype = Group), color = "black", linewidth = 1) +
+  geom_point(color = "black", size = 3) +
+  geom_errorbar(aes(ymin = CI_low, ymax = CI_high),
+                width = 0.18, color = "black") +
+  scale_linetype_manual(values = c("Eligible" = "dashed", "Not eligible" = "solid")) +
+  labs(
+    title = "A",
+    x = NULL,
+    y = NULL,
+    linetype = "PM+ eligibility"
+  ) +
+  scale_x_discrete(labels = time_labels) +
+  scale_y_continuous(limits = c(0, 35), breaks = seq(0, 35, 5)) +
+  theme_minimal(base_size = 16) +
+  theme(
+    plot.title = element_text(hjust = 0.5, face = "bold", size = 17),
+    plot.title.position = "panel",
+    legend.position = "top",
+    legend.key.width = unit(1.6, "cm"),
+    legend.margin = margin(t = 0, r = 0, b = -12, l = 0),
+    legend.box.margin = margin(t = 0, r = 0, b = -10, l = 0),
+    axis.text.x = element_text(size = 13, margin = margin(t = 6))
+  ) +
+  guides(linetype = guide_legend(
+    override.aes = list(linewidth = 1)
+  ))
+
+# 7) Combineer naast elkaar + centrale x-label
+combined <- (p_summary | p_spaghetti) +
+  plot_annotation(theme = theme(plot.title = element_text(face = "bold")))
+
+final <- ggdraw(combined) +
+  draw_label("Timepoint", x = 0.5, y = 0.005, vjust = 0, fontface = "bold", size = 16)
+
+print(final)
+
+```
+
+
+# ##################################################################################################
+
+# SAME VS DIFFERENT HELPER
+
+# ANALYSE 1
+# Relatie tussen helper-continuïteit en PM+ completion (Fisher’s Exact Test) 
+# je vergelijkt tussen de deelnemers die gelink zijn aan een helper (n=76), of deelnemers die dezelfde of een andere helper kregen, vaker PM+ hebben afgemaakt (≥4 sessies) (n=66)
+```{r}
+library(dplyr)
+library(tidyr)
+library(tibble)
+
+# Filter alle interventiedeelnemers bij T2 met K10 > 15.9
+eligible_pmplus <- summed_data %>%
+  filter(Randomization.Group == "Intervention", Timepoint == "T2", k10_sum_score > 15.9) %>%
+  select(Castor.Participant.ID, PM.interested.b, PM_sessions_completed)
+
+# Markeer deelnemers die geen interesse hadden bij contact met helper (interested.b == 0)
+interest_b_ids <- eligible_pmplus %>%
+  filter(PM.interested.b == 0) %>%
+  pull(Castor.Participant.ID)
+
+# Markeer deelnemers die 0, 1 of 2 sessies deden
+low_session_ids <- eligible_pmplus %>%
+  filter(PM_sessions_completed %in% 0:2) %>%
+  pull(Castor.Participant.ID)
+
+# Markeer deelnemers die PM+ voltooiden (≥4 sessies)
+completer_ids <- eligible_pmplus %>%
+  filter(PM_sessions_completed >= 4) %>%
+  pull(Castor.Participant.ID)
+
+# Combineer alle ID's die aan een helper zijn gelinkt
+linked_ids <- union(interest_b_ids, union(low_session_ids, completer_ids))
+
+# Selecteer info over helpers
+pm_helper_info <- summed_data %>%
+  filter(Timepoint == "T0", Castor.Participant.ID %in% linked_ids) %>%
+  select(Castor.Participant.ID, DWM.helper, PM.helper)
+
+# Voeg informatie samen en bepaal of helper gelijk is
+helper_comparison <- pm_helper_info %>%
+  mutate(
+    helper_type = case_when(
+      is.na(DWM.helper) | is.na(PM.helper) ~ NA_character_,
+      DWM.helper == PM.helper ~ "Same helper",
+      TRUE ~ "Different helper"
+    ),
+    pm_completer = case_when(
+      Castor.Participant.ID %in% completer_ids ~ "Completed PM+ (≥4 sessions)",
+      TRUE ~ "Did not complete PM+"
+    )
+  ) %>%
+  filter(!is.na(helper_type))  # verwijder missende koppelingen
+
+# Bekijk overzicht
+print(helper_comparison %>% count(pm_completer, helper_type))
+
+# Maak robuuste frequentiematrix
+fisher_matrix <- helper_comparison %>%
+  count(pm_completer, helper_type) %>%
+  complete(pm_completer, helper_type, fill = list(n = 0)) %>%
+  pivot_wider(names_from = helper_type, values_from = n) %>%
+  column_to_rownames(var = "pm_completer") %>%
+  as.matrix()
+
+# Controleer dimensie en voer Fisher exact test uit indien mogelijk
+if (all(dim(fisher_matrix) == c(2, 2))) {
+  cat("=== Fisher's Exact Test Resultaten ===\n")
+  print(fisher_matrix)
+  fisher_test <- fisher.test(fisher_matrix)
+  print(fisher_test)
+} else {
+  cat("Fisher's Exact Test kan niet worden uitgevoerd: matrix is niet 2x2.\n")
+  print(fisher_matrix)
+}
+
+```
+
+# ANALYSE 2
+# Effectiviteit (PHQ-ADS T4) – zelfde vs. andere helper (PM+ completers, n = 66)
+# Lineair regressiemodel, gecorrigeerd voor baseline PHQ-ADS score
+# LMM for same vs different helper on completers:
+```{r}
+# Laad benodigde packages
+library(dplyr)
+
+# === Stap 1: Haal helper-informatie uit summed_data op T0 ===
+helper_data <- summed_data %>%
+  filter(Timepoint == "T0") %>%
+  select(Castor.Participant.ID, DWM.helper, PM.helper)
+
+# === Stap 2: Selecteer deelnemers die minstens 4 PM+ sessies hebben gedaan ===
+pm_completers <- summed_data %>%
+  filter(Randomization.Group == "Intervention", PM_sessions_completed >= 4) %>%
+  distinct(Castor.Participant.ID, phq_ads_baseline_score)  # alleen unieke deelnemers
+
+# === Stap 3: Voeg helperinfo toe en bepaal of het dezelfde helper was ===
+pm_completers <- pm_completers %>%
+  left_join(helper_data, by = "Castor.Participant.ID") %>%
+  mutate(
+    Same_helper = case_when(
+      !is.na(DWM.helper) & !is.na(PM.helper) & DWM.helper == PM.helper ~ 1,
+      !is.na(DWM.helper) & !is.na(PM.helper) & DWM.helper != PM.helper ~ 0,
+      TRUE ~ NA_real_
+    )
+  )
+
+# === Stap 4: Voeg PHQ-ADS T4 score toe ===
+phq_ads_t4_data <- summed_data %>%
+  filter(Timepoint == "T4", Randomization.Group == "Intervention") %>%
+  select(Castor.Participant.ID, phq_ads_sum_score)
+
+pm_completers <- pm_completers %>%
+  left_join(phq_ads_t4_data, by = "Castor.Participant.ID") %>%
+  rename(phq_ads_t4 = phq_ads_sum_score)
+
+# === Stap 5: Run regressiemodel (gecorrigeerd voor baseline) ===
+model_same_helper <- lm(phq_ads_t4 ~ phq_ads_baseline_score + Same_helper, data = pm_completers)
+
+# === Stap 6: Toon de output ===
+summary(model_same_helper)
+
+```
+
+# Stap 1b: Estimated marginal means (EMMs) – Same vs Different helper
+```{r}
+library(emmeans)
+
+# Gebruik het correcte modelobject
+emm_helper <- emmeans(model_same_helper, ~ Same_helper)
+print(emm_helper)
+
+# Bereken verschil tussen groepen (Same - Different)
+contrast_helper <- contrast(emm_helper, method = "revpairwise", adjust = "none")
+contrast_ci_helper <- confint(contrast_helper)
+
+# Combineer verschil, CI en p-waarde in tabel
+contrast_helper_df <- as.data.frame(contrast_ci_helper) %>%
+  mutate(
+    `Difference (95% CI)` = paste0(round(estimate, 2), " (", round(lower.CL, 2), ", ", round(upper.CL, 2), ")"),
+    `p-value` = ifelse(as.data.frame(contrast_helper)$p.value < .001, "<.001",
+                       round(as.data.frame(contrast_helper)$p.value, 3))
+  ) %>%
+  select(`Difference (95% CI)`, `p-value`)
+
+print(contrast_helper_df)
+
+```
+
+# Stap 1c: Cohen’s d – Same vs Different helper
+```{r}
+# Haal emmeans per groep
+emm_helper_df <- as.data.frame(emm_helper)
+
+# Herschik data
+emm_helper_wide <- emm_helper_df %>%
+  select(Same_helper, emmean) %>%
+  pivot_wider(names_from = Same_helper, values_from = emmean)
+
+# Groepsverschil
+emm_helper_wide <- emm_helper_wide %>%
+  mutate(emm_diff = `1` - `0`)  # 1 = same, 0 = different
+
+# Bereken gepoolde SD
+sd_helper <- pm_completers %>%
+  filter(!is.na(Same_helper)) %>%
+  group_by(Same_helper) %>%
+  summarise(
+    sd = sd(phq_ads_t4, na.rm = TRUE),
+    n = n(),
+    .groups = "drop"
+  ) %>%
+  pivot_wider(names_from = Same_helper, values_from = c(sd, n)) %>%
+  mutate(
+    pooled_sd = sqrt(((n_0 - 1) * sd_0^2 + (n_1 - 1) * sd_1^2) / (n_0 + n_1 - 2))
+  )
+
+# Voeg toe aan EMM-tabel
+final_helper_table <- emm_helper_wide %>%
+  mutate(pooled_sd = sd_helper$pooled_sd,
+         cohens_d = round(emm_diff / pooled_sd, 2))
+
+print(final_helper_table %>% select(emm_diff, pooled_sd, cohens_d))
+
+```
+
+# ##################################################################################################
+
+# Bereken tijd tussen laatste PM+ sessie en T4
+```{r}
+# Bereken tijd tussen laatste PM+ sessie en T4
+pm_t4_diff <- summed_data %>%
+  filter(Randomization.Group == "Intervention", Timepoint == "T4") %>%
+  mutate(
+    PM5_date = as.Date(PM.session.5.date, format = "%d-%m-%Y"),
+    T4_date = as.Date(Survey.Completed.On, format = "%d-%m-%Y"),
+    Days_between_PM5_T4 = as.numeric(T4_date - PM5_date)
+  ) %>%
+  filter(!is.na(Days_between_PM5_T4))
+
+# Samenvatting
+pm_t4_summary <- pm_t4_diff %>%
+  summarise(
+    n = n(),
+    mean_days = round(mean(Days_between_PM5_T4), 1),
+    sd_days = round(sd(Days_between_PM5_T4), 1),
+    min_days = min(Days_between_PM5_T4),
+    max_days = max(Days_between_PM5_T4),
+    median_days = median(Days_between_PM5_T4)
+  )
+
+print(pm_t4_summary)
+
+```
+
+
+
+# ########################
+
+# hoe lang deden deelnemers over het invullen van de vragenlijsten? verschilde dit per groep? 
+
+
+# Open a file dialog to select the file manually
+#```{r}
+#file_path <- file.choose()
+#```
+
+# Print the file path
+#```{r}
+#print(file_path)
+#```
+
+# Define the file paths for the datasets
+```{r}
+file_paths <- c(
+  "file path to dataset\gemiddelde week vragenlijst ingevuld interventie vs controle groep.xlsx"
+)
+```
+
+# Lees de dataset in
+```{r}
+# Lees de dataset in
+library(readxl)
+library(dplyr)
+library(lubridate)
+
+assessment_completion_date <- read_excel(
+  file_paths[1],
+  col_names = TRUE,
+  col_types = "text"   # <- belangrijk: alles als tekst inlezen
+)
+
+# Converteer de completion kolommen naar Date
+date_cols <- c("completion_t1", "completion_t2", "completion_t3", "completion_t4")
+
+excel_mixed_to_date <- function(x) {
+  x <- trimws(x)
+  x[x %in% c("", "NA", "N/A")] <- NA
+
+  # Excel serial numbers (alleen digits) -> Date
+  is_serial <- grepl("^\\d+$", x) & !is.na(x)
+
+  out <- rep(NA_character_, length(x))
+  out[is_serial]  <- as.character(as.Date(as.numeric(x[is_serial]), origin = "1899-12-30"))
+  out[!is_serial] <- as.character(dmy(x[!is_serial]))  # "26/07/2022" etc
+
+  as.Date(out)
+}
+
+assessment_completion_date <- assessment_completion_date %>%
+  mutate(across(all_of(date_cols), excel_mixed_to_date))
+
+```
+
+# Bekijk de geladen dataset
+```{r}
+# Check
+str(assessment_completion_date)
+summary(assessment_completion_date[date_cols])
+
+#View(assessment_completion_date)
+```
+
+```{r}
+library(dplyr)
+library(tidyr)
+
+# verwacht kolommen: id, randomisation, completion_t1..completion_t4 (Date)
+df <- assessment_completion_date
+
+# 1) maak dag-verschillen per participant
+df_gaps <- df %>%
+  mutate(
+    days_t1_t2 = as.numeric(completion_t2 - completion_t1),
+    days_t2_t3 = as.numeric(completion_t3 - completion_t2),
+    days_t3_t4 = as.numeric(completion_t4 - completion_t3),
+    days_t1_t4 = as.numeric(completion_t4 - completion_t1)  # handig: primaire endpoint check
+  )
+
+# 2) samenvatten per groep (mean/sd/median/IQR + N per gap)
+gap_cols <- c("days_t1_t2","days_t2_t3","days_t3_t4","days_t1_t4")
+
+summary_by_group <- df_gaps %>%
+  pivot_longer(all_of(gap_cols), names_to = "interval", values_to = "days") %>%
+  group_by(randomisation, interval) %>%
+  summarise(
+    n = sum(!is.na(days)),
+    mean = mean(days, na.rm = TRUE),
+    sd = sd(days, na.rm = TRUE),
+    median = median(days, na.rm = TRUE),
+    q1 = quantile(days, 0.25, na.rm = TRUE),
+    q3 = quantile(days, 0.75, na.rm = TRUE),
+    min = min(days, na.rm = TRUE),
+    max = max(days, na.rm = TRUE),
+    .groups = "drop"
+  ) %>%
+  arrange(interval, randomisation)
+
+summary_by_group
+```
+# verschil tussen de groepen? (Welch t-test)
+```{r}
+library(dplyr)
+
+intervals <- c("days_t1_t2",
+               "days_t2_t3",
+               "days_t3_t4",
+               "days_t1_t4")
+
+results <- lapply(intervals, function(x) {
+  
+  formula <- as.formula(paste(x, "~ randomisation"))
+  test <- t.test(formula, data = df_gaps, var.equal = FALSE)
+  
+  data.frame(
+    interval = x,
+    mean_control = mean(df_gaps[[x]][df_gaps$randomisation == "c"], na.rm = TRUE),
+    mean_intervention = mean(df_gaps[[x]][df_gaps$randomisation == "i"], na.rm = TRUE),
+    p_value = test$p.value
+  )
+})
+
+results_df <- bind_rows(results)
+
+results_df
+```
+
+
+
+

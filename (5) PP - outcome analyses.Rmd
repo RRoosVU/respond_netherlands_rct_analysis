@@ -1,0 +1,2049 @@
+---
+title: "PP - outcome analyses"
+author: "RR"
+date: "2026-03-20"
+output: html_document
+---
+
+
+
+# Install readr package if not already installed
+# do this for each libary that you will load in the next step
+```{r setup, include=FALSE}
+#if (!requireNamespace("lmerTest", quietly = TRUE)) {
+#  install.packages("lmerTest")
+#}
+```
+
+# Load necessary libraries
+```{r}
+library(base)
+library(dplyr)
+library(readr)
+library(readxl)
+library(tidyr)
+library(ggplot2)
+library(lme4)
+library(purrr)
+library(performance)
+library(car)
+library(lmerTest)
+```
+
+# Open a file dialog to select the file manually
+#```{r}
+#file_path <- file.choose()
+#```
+
+# Print the file path
+#```{r}
+#print(file_path)
+#```
+
+# Define the file paths for the datasets
+```{r}
+file_paths <- c(
+  "file path to dataset\merged_t0_t4_data_sumscores_without_excluded_participants.simple.code.csv"
+)
+```
+
+# Lees de dataset in
+```{r}
+summed_data <- read.csv(file_paths[1], header = TRUE)
+```
+
+# Bekijk de geladen dataset
+```{r}
+#View(summed_data)
+```
+
+# View the columns of the data to verify
+```{r}
+#print(colnames(summed_data))
+```
+
+# ##################################################################################################
+# EXCLUDE PARTICIPANTS WHO DON'T BELONG IN pp
+
+# wie hebben hun DWM account niet geactiveerd?
+```{r}
+# Select relevant subset: intervention group and identify participants who did NOT activate their DWM account
+intervention_group <- summed_data %>%
+  filter(Randomization.Group == "Intervention")
+
+not_activated <- intervention_group %>%
+  filter(DWM.activated == 0)
+
+# Select unique participant IDs
+unique_not_activated <- not_activated %>%
+  distinct(Castor.Participant.ID)
+
+# Print unique participant IDs
+print(unique_not_activated$Castor.Participant.ID)
+
+# Count unique participants without an activated account
+n_not_activated <- nrow(unique_not_activated)
+print(paste("Aantal unieke interventiedeelnemers zonder geactiveerd account:", n_not_activated))
+
+
+```
+
+```{r}
+# Verwijder deelnemers die hun DWM-account niet hebben geactiveerd
+pp_data_DWM_activated <- summed_data %>%
+  filter(!Castor.Participant.ID %in% unique_not_activated$Castor.Participant.ID)
+
+# Controleer of de deelnemers daadwerkelijk verwijderd zijn
+#print(unique(pp_data_DWM_activated$Castor.Participant.ID))
+
+# Print het aantal rijen voor en na verwijdering als controle
+print(paste("Aantal rijen vóór verwijdering:", nrow(summed_data)))
+print(paste("Aantal rijen na verwijdering:", nrow(pp_data_DWM_activated)))
+
+
+```
+
+# wie hebben minder dan 3 DWM modules voltooid?
+```{r}
+# Selecteer alleen de interventiegroep
+intervention_group <- summed_data %>%
+  filter(Randomization.Group == "Intervention")
+
+# Identificeer deelnemers die minder dan 3 modules hebben voltooid
+low_completion <- intervention_group %>%
+  filter(DWM_modules_completed < 3)
+
+# Selecteer unieke participant IDs
+unique_low_completion <- low_completion %>%
+  distinct(Castor.Participant.ID)
+
+# Print unieke participant IDs
+print(unique_low_completion$Castor.Participant.ID)
+
+# Tel het aantal unieke deelnemers met minder dan 3 voltooide modules
+n_low_completion <- nrow(unique_low_completion)
+print(paste("Aantal unieke interventiedeelnemers met <3 voltooide DWM-modules:", n_low_completion))
+
+```
+
+```{r}
+# Verwijder deelnemers die hun DWM-account niet hebben geactiveerd of minder dan 3 modules hebben voltooid
+pp_data_DWM_completed <- pp_data_DWM_activated %>%
+  filter(!Castor.Participant.ID %in% unique_low_completion$Castor.Participant.ID)
+
+# Controleer of de deelnemers daadwerkelijk verwijderd zijn
+#print(unique(pp_data_DWM_completed$Castor.Participant.ID))
+
+# Print het aantal rijen voor en na verwijdering als controle
+print(paste("Aantal rijen vóór verwijdering:", nrow(pp_data_DWM_activated)))
+print(paste("Aantal rijen na verwijdering:", nrow(pp_data_DWM_completed)))
+
+
+```
+
+# wie had T2 niet ingevuld? 
+```{r}
+# Selecteer alleen de overgebleven interventiegroep bij T2
+intervention_t2 <- pp_data_DWM_completed %>%
+  filter(Randomization.Group == "Intervention", Timepoint == "T2")
+
+# Identificeer deelnemers zonder K10-score op T2
+missing_k10 <- intervention_t2 %>%
+  filter(is.na(k10_sum_score)) %>%
+  distinct(Castor.Participant.ID)
+
+# Print unieke participant IDs zonder K10-score
+print(missing_k10$Castor.Participant.ID)
+
+# Tel het aantal deelnemers zonder K10-score
+print(paste("Aantal interventiedeelnemers bij T2 zonder K10-score:", nrow(missing_k10)))
+``` 
+
+
+```{r}
+# Verwijder deelnemers zonder K10-score bij T2
+pp_T2_K10_missing <- pp_data_DWM_completed %>%
+  filter(!Castor.Participant.ID %in% missing_k10$Castor.Participant.ID)
+
+# Controleer of de filtering correct is uitgevoerd
+print(paste("Aantal rijen vóór verwijdering:", nrow(pp_data_DWM_completed)))
+print(paste("Aantal rijen na verwijdering:", nrow(pp_T2_K10_missing)))
+```
+
+
+# wie kwam in aanmerking voor PM+, maar had er geen interesse in toen wij ze erover informeerden?
+```{r}
+# Selecteer alleen de overgebleven deelnemers na filtering
+intervention_group_pp <- pp_T2_K10_missing %>%
+  filter(Randomization.Group == "Intervention", Timepoint == "T2")
+
+# Identificeer deelnemers met K10 > 15.9 en geen interesse in PM+
+no_interest_pm <- intervention_group_pp %>%
+  filter(k10_sum_score > 15.9, PM.interested.a == 2)
+
+# Selecteer unieke participant IDs
+unique_no_interest_pm <- no_interest_pm %>%
+  distinct(Castor.Participant.ID)
+
+# Print unieke participant IDs
+print(unique_no_interest_pm$Castor.Participant.ID)
+
+# Tel het aantal unieke deelnemers zonder interesse in PM+
+n_no_interest_pm <- nrow(unique_no_interest_pm)
+print(paste("Aantal interventiedeelnemers met K10 >15.9 bij T2 en geen interesse in PM+: ", n_no_interest_pm))
+
+
+```
+# er was bijvoorbeeld nog een deelnemer die geen interesse had, maar die had al niet genoeg modules doorlopen en is er al uitgefilterd.
+
+```{r}
+# Verwijder deelnemers zonder interesse in PM+ uit de PP-dataset
+pp_data_interest.a <- pp_T2_K10_missing %>%
+  filter(!Castor.Participant.ID %in% unique_no_interest_pm$Castor.Participant.ID)
+
+# Controleer of de filtering correct is uitgevoerd
+print(paste("Aantal rijen vóór verwijdering:", nrow(pp_T2_K10_missing)))
+print(paste("Aantal rijen na verwijdering:", nrow(pp_data_interest.a)))
+
+
+```
+
+# wie kwam in aanmerking voor PM+, maar had er geen interesse in toen de helper contact opnam, nadat we ze gelinkt hadden?
+```{r}
+# Selecteer alleen de overgebleven interventiegroep bij T2
+intervention_group_interest_a <- pp_data_interest.a %>%
+  filter(Randomization.Group == "Intervention", Timepoint == "T2")
+
+# Identificeer deelnemers die geen interesse hadden toen de helper contact opnam (PM.interested.b == 0)
+no_interest_pm_helper <- intervention_group_interest_a %>%
+  filter(PM.interested.b == 0)
+
+# Selecteer unieke participant IDs
+unique_no_interest_pm_helper <- no_interest_pm_helper %>%
+  distinct(Castor.Participant.ID)
+
+# Print unieke participant IDs
+print(unique_no_interest_pm_helper$Castor.Participant.ID)
+
+# Tel het aantal unieke deelnemers zonder interesse in PM+ toen de helper contact opnam
+n_no_interest_pm_helper <- nrow(unique_no_interest_pm_helper)
+print(paste("Aantal interventiedeelnemers zonder interesse toen de helper contact opnam:", n_no_interest_pm_helper))
+
+
+```
+
+```{r}
+# Verwijder deelnemers zonder interesse toen de helper contact opnam
+pp_data_interest.b <- pp_data_interest.a %>%
+  filter(!Castor.Participant.ID %in% unique_no_interest_pm_helper$Castor.Participant.ID)
+
+# Controleer of de filtering correct is uitgevoerd
+print(paste("Aantal rijen vóór verwijdering:", nrow(pp_data_interest.a)))
+print(paste("Aantal rijen na verwijdering:", nrow(pp_data_interest.b)))
+
+
+```
+
+# wie had vervolgens minder dan 4 PM+ sessies?
+```{r}
+# Selecteer alleen de overgebleven interventiegroep
+intervention_group_interest_b <- pp_data_interest.b %>%
+  filter(Randomization.Group == "Intervention")
+
+# Identificeer deelnemers die minder dan 4 PM+ sessies hebben voltooid
+low_pm_completion <- intervention_group_interest_b %>%
+  filter(PM_sessions_completed < 4)
+
+# Selecteer unieke participant IDs
+unique_low_pm_completion <- low_pm_completion %>%
+  distinct(Castor.Participant.ID)
+
+# Print unieke participant IDs
+print(unique_low_pm_completion$Castor.Participant.ID)
+
+# Tel het aantal unieke deelnemers met minder dan 4 voltooide PM+ sessies
+n_low_pm_completion <- nrow(unique_low_pm_completion)
+print(paste("Aantal interventiedeelnemers met <4 voltooide PM+ sessies:", n_low_pm_completion))
+
+```
+
+```{r}
+# Verwijder deelnemers die minder dan 4 PM+ sessies hebben voltooid
+pp_data_PM_completed <- pp_data_interest.b %>%
+  filter(!Castor.Participant.ID %in% unique_low_pm_completion$Castor.Participant.ID)
+
+# Controleer of de filtering correct is uitgevoerd
+print(paste("Aantal rijen vóór verwijdering:", nrow(pp_data_interest.b)))
+print(paste("Aantal rijen na verwijdering:", nrow(pp_data_PM_completed)))
+
+
+```
+
+```{r}
+# Hernoem de definitieve PP-dataset
+pp_final <- pp_data_PM_completed
+
+# Controleer het aantal rijen in de definitieve dataset
+print(paste("Aantal rijen in de definitieve PP-dataset:", nrow(pp_final)))
+
+```
+
+# Hoeveel deelnemers hebben we nu in de PP dataset?
+
+```{r}
+# Tel het aantal unieke deelnemers per groep
+pp_group_counts <- pp_final %>%
+  distinct(Castor.Participant.ID, Randomization.Group) %>%
+  count(Randomization.Group)
+
+# Print het aantal deelnemers per groep
+print(pp_group_counts)
+
+
+```
+
+
+```{r}
+# Selecteer alleen de interventiegroep bij T2
+intervention_t2 <- pp_final %>%
+  filter(Randomization.Group == "Intervention", Timepoint == "T2")
+
+# Tel het aantal deelnemers met K10 < 15.9 (niet eligible voor PM+)
+not_eligible_pm <- intervention_t2 %>%
+  filter(k10_sum_score < 15.9) %>%
+  distinct(Castor.Participant.ID)
+
+# Tel het aantal deelnemers met K10 > 15.9 én minimaal 4 PM+ sessies voltooid
+eligible_completed_pm <- intervention_t2 %>%
+  filter(k10_sum_score > 15.9, PM_sessions_completed >= 4) %>%
+  distinct(Castor.Participant.ID)
+
+# Aantallen printen
+print(paste("Aantal interventiedeelnemers bij T2 met K10 < 15.9 (niet eligible voor PM+):", nrow(not_eligible_pm)))
+print(paste("Aantal interventiedeelnemers bij T2 met K10 > 15.9 (eligible en ≥4 PM+ sessies voltooid):", nrow(eligible_completed_pm)))
+
+```
+
+```{r}
+# Lijst van unieke deelnemer-ID's in de PP-dataset
+pp_ids <- pp_final %>%
+  distinct(Castor.Participant.ID) %>%
+  arrange(Castor.Participant.ID)
+
+# Print naar console
+#View(pp_ids)
+
+
+```
+
+# intervention group only
+```{r}
+# Lijst van unieke deelnemer-ID's in de PP-dataset, alleen interventiegroep
+pp_ids_intervention <- pp_final %>%
+  filter(Randomization.Group == "Intervention") %>%
+  distinct(Castor.Participant.ID) %>%
+  arrange(Castor.Participant.ID)
+
+# Bekijk in RStudio
+#View(pp_ids_intervention)
+
+# Eventueel exporteren
+write.csv(pp_ids_intervention, "PP_deelnemer_IDs_intervention.csv", row.names = FALSE)
+
+```
+
+
+# ##################################################################################################
+
+
+```{r}
+# ------------------------------------------------------------
+# Tabel met Intervention, Control, Total en Percent_total (1 decimaal)
+# ------------------------------------------------------------
+
+outcome_map <- c(
+  phq_ads_sum_score = "PHQ-ADS",
+  phq9_sum_score    = "PHQ-9",
+  gad7_sum_score    = "GAD-7",
+  pcl5_sum_score    = "PCL-5"
+)
+
+completion_long <- pp_final %>%
+  dplyr::filter(Timepoint %in% c("T1","T2","T3","T4")) %>%
+  dplyr::select(Castor.Participant.ID, Randomization.Group, Timepoint, dplyr::all_of(names(outcome_map))) %>%
+  tidyr::pivot_longer(
+    cols = dplyr::all_of(names(outcome_map)),
+    names_to = "Outcome_var",
+    values_to = "Sumscore"
+  ) %>%
+  dplyr::mutate(
+    Outcome = dplyr::recode(Outcome_var, !!!outcome_map),
+    Completed = !is.na(Sumscore),
+    Randomization.Group = dplyr::recode(Randomization.Group,
+      "Intervention" = "Intervention",
+      "Control" = "Control",
+      .default = as.character(Randomization.Group)
+    )
+  )
+
+# Bepaal totaal aantal deelnemers per tijdpunt en schaal
+totals_denominator <- completion_long %>%
+  dplyr::group_by(Timepoint, Outcome) %>%
+  dplyr::summarise(N_total = dplyr::n(), .groups = "drop")
+
+# Bereken aantallen en percentage
+completion_summary <- completion_long %>%
+  dplyr::group_by(Timepoint, Outcome, Randomization.Group) %>%
+  dplyr::summarise(N_completed = sum(Completed), .groups = "drop") %>%
+  tidyr::pivot_wider(
+    names_from = Randomization.Group,
+    values_from = N_completed,
+    values_fill = 0
+  ) %>%
+  dplyr::left_join(totals_denominator, by = c("Timepoint", "Outcome")) %>%
+  dplyr::mutate(
+    Total = dplyr::coalesce(Intervention, 0L) + dplyr::coalesce(Control, 0L),
+    Percent_total = round((Total / N_total) * 100, 1)  # afgerond op 1 decimaal
+  ) %>%
+  dplyr::mutate(
+    Timepoint = factor(Timepoint, levels = c("T1", "T2", "T3", "T4")),
+    Outcome   = factor(Outcome,   levels = c("PHQ-ADS", "PHQ-9", "GAD-7", "PCL-5"))
+  ) %>%
+  dplyr::arrange(Timepoint, Outcome)
+
+cat("\n### Overzicht per tijdpunt, per vragenlijst, per groep + totalen (% afgerond op 1 decimaal):\n")
+print(completion_summary)
+
+
+#View(completion_summary)
+
+
+```
+
+
+# ##################################################################################################
+
+
+# EFFECTIVITEITSANALYSE - UNADJUSTED - 1:1 gekopieerd vanuit ITT analyse, met de aanpassing: summed_data -> pp_final
+
+# PHQ-ADS ANALYSIS
+
+
+```{r}
+# Verwijder T0 en bereken gemiddelde PHQ-ADS scores per tijdpunt en groep
+mean_scores_phq_ads <- pp_final %>%
+  filter(Timepoint != "T0") %>%  # Verwijder T0
+  group_by(Randomization.Group, Timepoint) %>%
+  summarise(mean_phq_ads = mean(phq_ads_sum_score, na.rm = TRUE),
+            sd_phq_ads = sd(phq_ads_sum_score, na.rm = TRUE),
+            N = sum(!is.na(phq_ads_sum_score)),
+            .groups = "drop")  # Voorkomt foutmeldingen bij group_by
+
+# Zet de data in breed formaat met aparte kolommen voor Interventie en Controle
+mean_scores_wide <- mean_scores_phq_ads %>%
+  pivot_wider(names_from = Randomization.Group, 
+              values_from = c(mean_phq_ads, sd_phq_ads, N), 
+              names_glue = "{Randomization.Group}_{.value}")
+
+# Print tabel in het nieuwe format
+print(mean_scores_wide)
+
+```
+
+
+
+```{r}
+ggplot(mean_scores_wide, aes(x = Timepoint)) +
+  geom_line(aes(y = Control_mean_phq_ads, group = 1, color = "Control"), size = 1) +
+  geom_line(aes(y = Intervention_mean_phq_ads, group = 1, color = "Intervention"), size = 1) +
+  geom_point(aes(y = Control_mean_phq_ads, color = "Control"), size = 3) +
+  geom_point(aes(y = Intervention_mean_phq_ads, color = "Intervention"), size = 3) +
+  labs(title = "Verandering in PHQ-ADS Scores Over Tijd (zonder T0)",
+       x = "Timepoint",
+       y = "Gemiddelde PHQ-ADS Score") +
+  theme_minimal() +
+  scale_color_manual(name = "Groep", values = c("Control" = "red", "Intervention" = "blue"))
+```
+
+# mooiere grafiek voor journal
+```{r}
+# Zet Timepoint om naar factor met juiste volgorde
+mean_scores_wide <- mean_scores_wide %>%
+  mutate(Timepoint_num = as.numeric(factor(Timepoint, levels = c("T1", "T2", "T3", "T4"))))
+
+# Maak nette x-as labels (t subscript + beschrijving eronder, gecentreerd)
+time_labels <- c(
+  expression(italic(t)[1]*"\n (baseline)"),
+  expression(italic(t)[2]*"\n (post-DWM)"),
+  expression(italic(t)[3]*"\n (post-PM+)"),
+  expression(italic(t)[4]*"\n (follow-up)")
+)
+
+# Plot
+ggplot(mean_scores_wide, aes(x = Timepoint_num)) +
+  geom_line(aes(y = Intervention_mean_phq_ads, linetype = "Intervention"), color = "black", size = 1.2) +
+  geom_line(aes(y = Control_mean_phq_ads, linetype = "Control"), color = "black", size = 1.2) +
+  geom_point(aes(y = Intervention_mean_phq_ads, shape = "Intervention"), color = "black", size = 3) +
+  geom_point(aes(y = Control_mean_phq_ads, shape = "Control"), color = "black", size = 3) +
+  scale_x_continuous(breaks = 1:4, labels = time_labels) +
+  scale_linetype_manual(name = "Group", values = c("Control" = "dashed", "Intervention" = "solid")) +
+  scale_shape_manual(name = "Group", values = c("Control" = 1, "Intervention" = 16)) +
+  labs(
+    title = "Change in PHQ-ADS Scores Over Time",
+    x = "Timepoint",
+    y = "Mean PHQ-ADS Score"
+  ) +
+  theme_minimal(base_family = "sans", base_size = 13) +
+  theme(
+    axis.text.x = element_text(size = 12),
+    legend.position = "right"
+  )
+
+
+```
+
+
+
+
+# Stap 1: LMM
+```{r}
+# Run Linear Mixed Model voor PHQ-ADS gecorrigeerd voor baseline
+lmm_phq_ads <- lmer(phq_ads_sum_score ~ phq_ads_baseline_score + Randomization.Group * Timepoint + 
+                      (1 | Castor.Participant.ID),
+                    data = pp_final, REML = FALSE)
+
+# Samenvatting van het model
+summary(lmm_phq_ads)
+```
+
+# Stap 1b: Estimated marginal means (EMMs)
+```{r}
+library(emmeans)
+
+# 1. Bereken EMMs per groep per tijdspunt
+emm_phq_ads <- emmeans(lmm_phq_ads, ~ Randomization.Group | Timepoint)
+print(emm_phq_ads)
+
+# 2. Bereken groepsverschillen (interventie - controle)
+contrast_raw <- contrast(emm_phq_ads, method = "revpairwise", adjust = "none")
+contrast_ci <- confint(contrast_raw)
+
+# 3. Zet CI en p-value samen in één data frame
+contrast_df <- as.data.frame(contrast_ci) %>%
+  mutate(
+    `Difference (95% CI)` = paste0(round(estimate, 2), " (", round(lower.CL, 2), ", ", round(upper.CL, 2), ")"),
+    `p-value` = ifelse(as.data.frame(contrast_raw)$p.value < .001, "<.001",
+                       round(as.data.frame(contrast_raw)$p.value, 3))
+  ) %>%
+  select(Timepoint, `Difference (95% CI)`, `p-value`)
+
+# 4. Print de overzichtelijke tabel
+print(contrast_df)
+
+
+```
+
+# Stap 1c: Cohen’s d op basis van EMM-verschil en gepoolde SD per tijdstip
+
+```{r}
+# Bereken Cohen's d per tijdstip op basis van EMM-verschillen en gepoolde SD per tijdstip
+
+# 1. Haal de groeps-EMMs per tijdstip uit de emmeans-output
+emm_df <- as.data.frame(emm_phq_ads)
+
+# 2. Herschik EMMs: zet interventie en controle onder elkaar per tijdstip
+emm_wide <- emm_df %>%
+  select(Timepoint, Randomization.Group, emmean) %>%
+  pivot_wider(names_from = Randomization.Group, values_from = emmean)
+
+# 3. Voeg het groepsverschil (EMM) toe
+emm_wide <- emm_wide %>%
+  mutate(emm_diff = Intervention - Control)
+
+# 4. Bereken gepoolde SD per tijdstip op basis van originele data
+sd_data <- pp_final %>%
+  filter(Timepoint %in% c("T2", "T3", "T4")) %>%
+  group_by(Timepoint, Randomization.Group) %>%
+  summarise(sd = sd(phq_ads_sum_score, na.rm = TRUE),
+            n = sum(!is.na(phq_ads_sum_score)),
+            .groups = "drop") %>%
+  pivot_wider(names_from = Randomization.Group, values_from = c(sd, n)) %>%
+  mutate(
+    pooled_sd = sqrt( ((n_Control - 1) * sd_Control^2 + (n_Intervention - 1) * sd_Intervention^2) /
+                      (n_Control + n_Intervention - 2) )
+  )
+
+# 5. Voeg de gepoolde SD toe aan de EMM-tabel
+final_table <- left_join(emm_wide, sd_data %>% select(Timepoint, pooled_sd), by = "Timepoint") %>%
+  mutate(cohens_d = round(emm_diff / pooled_sd, 2))
+
+# 6. Print tabel
+print(final_table %>% select(Timepoint, Control, Intervention, emm_diff, pooled_sd, cohens_d))
+```
+
+# Maak een nette rapportagetabel van alle resultaten
+```{r}
+# 1. Bereken contrasten en sla p-waarden op
+contrast_raw <- as.data.frame(contrast(emm_phq_ads, method = "revpairwise", adjust = "none"))
+contrast_ci <- confint(contrast(emm_phq_ads, method = "revpairwise", adjust = "none"))
+
+# 2. Combineer CI en p-waarden in één dataframe
+contrast_df <- contrast_ci %>%
+  mutate(p.value = contrast_raw$p.value) %>%
+  mutate(
+    `Difference (95% CI)` = paste0(round(estimate, 2), " (", round(lower.CL, 2), ", ", round(upper.CL, 2), ")"),
+    `p-value` = ifelse(p.value < .001, "<.001", round(p.value, 3))
+  ) %>%
+  select(Timepoint, `Difference (95% CI)`, `p-value`)
+
+# 3. Haal EMM + 95% CI per groep op
+emm_ci <- as.data.frame(emm_phq_ads) %>%
+  mutate(
+    label = paste0(round(emmean, 1), " (", round(lower.CL, 1), ", ", round(upper.CL, 1), ")")
+  ) %>%
+  select(Timepoint, Randomization.Group, label) %>%
+  pivot_wider(names_from = Randomization.Group, values_from = label,
+              names_glue = "{Randomization.Group} EMM (95% CI)")
+
+# 4. Haal descriptieve gemiddelden en SD’s op
+descriptives <- mean_scores_phq_ads %>%
+  filter(Timepoint %in% c("T2", "T3", "T4")) %>%
+  mutate(
+    `M (SD)` = paste0(round(mean_phq_ads, 1), " (", round(sd_phq_ads, 1), ")")
+  ) %>%
+  select(Timepoint, Randomization.Group, `M (SD)`) %>%
+  pivot_wider(names_from = Randomization.Group, values_from = `M (SD)`,
+              names_glue = "{Randomization.Group} M (SD)")
+
+# 5. Voeg Cohen’s d toe (uit je stap 1c-tabel)
+cohens_d_df <- final_table %>%
+  select(Timepoint, `Cohen’s d` = cohens_d)
+
+# 6. Alles samenvoegen in één tabel
+phq_ads_table <- descriptives %>%
+  left_join(emm_ci, by = "Timepoint") %>%
+  left_join(contrast_df, by = "Timepoint") %>%
+  left_join(cohens_d_df, by = "Timepoint") %>%
+  mutate(Outcome = "PHQ-ADS") %>%
+  select(
+    Outcome, Timepoint,
+    `Intervention M (SD)`, `Control M (SD)`,
+    `Intervention EMM (95% CI)`, `Control EMM (95% CI)`,
+    `Difference (95% CI)`, `p-value`, `Cohen’s d`
+  )
+
+# Bekijk de tabel
+print(phq_ads_table)
+
+
+```
+
+# Stap 2: Residuals controleren
+```{r}
+# Plot de modelresiduen
+plot(lmm_phq_ads)
+
+# Residuals vs fitted values plotten
+residuals_phq_ads <- residuals(lmm_phq_ads)
+fitted_values_phq_ads <- fitted(lmm_phq_ads)
+
+ggplot(data = data.frame(residuals_phq_ads, fitted_values_phq_ads), aes(x = fitted_values_phq_ads, y = residuals_phq_ads)) +
+  geom_point(alpha = 0.5) +  
+  geom_smooth(method = "loess", color = "red") +  
+  labs(title = "Residuals vs Fitted Values for PHQ-ADS", x = "Fitted Values", y = "Residuals")
+
+```
+
+# Stap 3: Model Fit (Marginal & Conditional R²)
+```{r}
+# Bereken R² voor het model
+r2_values_phq_ads <- r2(lmm_phq_ads)
+print(r2_values_phq_ads)
+```
+
+
+# =================================================
+
+# PHQ-9 ANALYSIS
+```{r}
+# Bereken gemiddelde PHQ-9 scores per tijdpunt en groep, zonder T0
+mean_scores_phq9 <- pp_final %>%
+  filter(Timepoint != "T0") %>%  # Verwijder T0
+  group_by(Randomization.Group, Timepoint) %>%
+  summarise(mean_phq9 = mean(phq9_sum_score, na.rm = TRUE),
+            sd_phq9 = sd(phq9_sum_score, na.rm = TRUE),
+            N = sum(!is.na(phq9_sum_score)),
+            .groups = "drop")  # Voorkomt foutmeldingen bij group_by
+
+# Zet de data in breed formaat met aparte kolommen voor Interventie en Controle
+mean_scores_wide_phq9 <- mean_scores_phq9 %>%
+  pivot_wider(names_from = Randomization.Group, 
+              values_from = c(mean_phq9, sd_phq9, N), 
+              names_glue = "{Randomization.Group}_{.value}")
+
+# Print tabel in het nieuwe format
+print(mean_scores_wide_phq9)
+
+```
+
+```{r}
+ggplot(mean_scores_wide_phq9, aes(x = Timepoint)) +
+  geom_line(aes(y = Control_mean_phq9, group = 1, color = "Control"), size = 1) +
+  geom_line(aes(y = Intervention_mean_phq9, group = 1, color = "Intervention"), size = 1) + 
+  geom_point(aes(y = Control_mean_phq9, color = "Control"), size = 3) +
+  geom_point(aes(y = Intervention_mean_phq9, color = "Intervention"), size = 3) +
+  labs(title = "Verandering in PHQ-9 Scores Over Tijd",
+       x = "Timepoint",
+       y = "Gemiddelde PHQ-9 Score") +
+  theme_minimal() +
+  scale_color_manual(name = "Groep", values = c("Control" = "red", "Intervention" = "blue"))
+```
+
+# Stap 1: LMM voor PHQ-9
+```{r}
+# Run Linear Mixed Model voor PHQ-9
+lmm_phq9 <- lmer(phq9_sum_score ~ phq9_baseline_score + Randomization.Group * Timepoint + 
+                   (1 | Castor.Participant.ID),
+                 data = pp_final, REML = FALSE)
+
+# Samenvatting van het model
+summary(lmm_phq9)
+
+```
+
+# Stap 1b: Estimated marginal means (EMMs) voor PHQ-9
+```{r}
+# 1. Bereken EMMs per groep per tijdspunt
+emm_phq9 <- emmeans(lmm_phq9, ~ Randomization.Group | Timepoint)
+print(emm_phq9)
+
+# 2. Bereken groepsverschillen (interventie - controle)
+contrast_raw_phq9 <- contrast(emm_phq9, method = "revpairwise", adjust = "none")
+contrast_ci_phq9 <- confint(contrast_raw_phq9)
+
+# 3. Zet CI en p-value samen in één data frame
+contrast_df_phq9 <- as.data.frame(contrast_ci_phq9) %>%
+  mutate(
+    `Difference (95% CI)` = paste0(round(estimate, 2), " (", round(lower.CL, 2), ", ", round(upper.CL, 2), ")"),
+    `p-value` = ifelse(as.data.frame(contrast_raw_phq9)$p.value < .001, "<.001",
+                       round(as.data.frame(contrast_raw_phq9)$p.value, 3))
+  ) %>%
+  select(Timepoint, `Difference (95% CI)`, `p-value`)
+
+# 4. Print de overzichtelijke tabel
+print(contrast_df_phq9)
+
+```
+
+# Stap 1c: Cohen’s d op basis van EMM-verschil en gepoolde SD per tijdstip
+```{r}
+# 1. Haal de groeps-EMMs per tijdstip uit de emmeans-output
+emm_df_phq9 <- as.data.frame(emm_phq9)
+
+# 2. Herschik EMMs
+emm_wide_phq9 <- emm_df_phq9 %>%
+  select(Timepoint, Randomization.Group, emmean) %>%
+  pivot_wider(names_from = Randomization.Group, values_from = emmean)
+
+# 3. Voeg verschil toe
+emm_wide_phq9 <- emm_wide_phq9 %>%
+  mutate(emm_diff = Intervention - Control)
+
+# 4. Bereken gepoolde SD per tijdstip
+sd_data_phq9 <- pp_final %>%
+  filter(Timepoint %in% c("T2", "T3", "T4")) %>%
+  group_by(Timepoint, Randomization.Group) %>%
+  summarise(sd = sd(phq9_sum_score, na.rm = TRUE),
+            n = sum(!is.na(phq9_sum_score)),
+            .groups = "drop") %>%
+  pivot_wider(names_from = Randomization.Group, values_from = c(sd, n)) %>%
+  mutate(
+    pooled_sd = sqrt( ((n_Control - 1) * sd_Control^2 + (n_Intervention - 1) * sd_Intervention^2) /
+                      (n_Control + n_Intervention - 2) )
+  )
+
+# 5. Voeg toe aan EMM-tabel
+final_table_phq9 <- left_join(emm_wide_phq9, sd_data_phq9 %>% select(Timepoint, pooled_sd), by = "Timepoint") %>%
+  mutate(cohens_d = round(emm_diff / pooled_sd, 2))
+
+# 6. Print
+print(final_table_phq9 %>% select(Timepoint, Control, Intervention, emm_diff, pooled_sd, cohens_d))
+```
+
+# Rapportagetabel voor PHQ-9
+```{r}
+# 1. Bereken contrasten opnieuw (voor CI én p-waarden)
+contrast_raw_phq9 <- as.data.frame(contrast(emm_phq9, method = "revpairwise", adjust = "none"))
+contrast_ci_phq9 <- confint(contrast(emm_phq9, method = "revpairwise", adjust = "none"))
+
+# 2. Combineer CI en p-waarden
+contrast_df_phq9 <- contrast_ci_phq9 %>%
+  mutate(p.value = contrast_raw_phq9$p.value) %>%
+  mutate(
+    `Difference (95% CI)` = paste0(round(estimate, 2), " (", round(lower.CL, 2), ", ", round(upper.CL, 2), ")"),
+    `p-value` = ifelse(p.value < .001, "<.001", round(p.value, 3))
+  ) %>%
+  select(Timepoint, `Difference (95% CI)`, `p-value`)
+
+# 3. EMM per groep met CI
+emm_ci_phq9 <- as.data.frame(emm_phq9) %>%
+  mutate(
+    label = paste0(round(emmean, 1), " (", round(lower.CL, 1), ", ", round(upper.CL, 1), ")")
+  ) %>%
+  select(Timepoint, Randomization.Group, label) %>%
+  pivot_wider(names_from = Randomization.Group, values_from = label,
+              names_glue = "{Randomization.Group} EMM (95% CI)")
+
+# 4. Descriptieve statistieken
+descriptives_phq9 <- mean_scores_phq9 %>%
+  filter(Timepoint %in% c("T2", "T3", "T4")) %>%
+  mutate(
+    `M (SD)` = paste0(round(mean_phq9, 1), " (", round(sd_phq9, 1), ")")
+  ) %>%
+  select(Timepoint, Randomization.Group, `M (SD)`) %>%
+  pivot_wider(names_from = Randomization.Group, values_from = `M (SD)`,
+              names_glue = "{Randomization.Group} M (SD)")
+
+# 5. Voeg Cohen’s d toe
+cohens_d_df_phq9 <- final_table_phq9 %>%
+  select(Timepoint, `Cohen’s d` = cohens_d)
+
+# 6. Combineer alles
+phq9_table <- descriptives_phq9 %>%
+  left_join(emm_ci_phq9, by = "Timepoint") %>%
+  left_join(contrast_df_phq9, by = "Timepoint") %>%
+  left_join(cohens_d_df_phq9, by = "Timepoint") %>%
+  mutate(Outcome = "PHQ-9") %>%
+  select(
+    Outcome, Timepoint,
+    `Intervention M (SD)`, `Control M (SD)`,
+    `Intervention EMM (95% CI)`, `Control EMM (95% CI)`,
+    `Difference (95% CI)`, `p-value`, `Cohen’s d`
+  )
+
+# Print de tabel
+print(phq9_table)
+
+```
+
+
+
+# Stap 2: Residuals controleren
+```{r}
+# Plot de modelresiduen
+plot(lmm_phq9)
+
+# Residuals vs fitted values plotten
+residuals_phq9 <- residuals(lmm_phq9)
+fitted_values_phq9 <- fitted(lmm_phq9)
+
+ggplot(data = data.frame(residuals_phq9, fitted_values_phq9), aes(x = fitted_values_phq9, y = residuals_phq9)) +
+  geom_point(alpha = 0.5) +  
+  geom_smooth(method = "loess", color = "red") +  
+  labs(title = "Residuals vs Fitted Values for PHQ-9", x = "Fitted Values", y = "Residuals")
+
+```
+
+# Stap 3: Model Fit (Marginal & Conditional R²)
+```{r}
+# Bereken R² voor het model
+r2_values_phq9 <- r2(lmm_phq9)
+print(r2_values_phq9)
+```
+
+
+
+# GAD-7 ANALYSIS
+
+```{r}
+# Bereken gemiddelde GAD-7 scores per tijdpunt en groep, zonder T0
+mean_scores_gad7 <- pp_final %>%
+  filter(Timepoint != "T0") %>%  # Verwijder T0
+  group_by(Randomization.Group, Timepoint) %>%
+  summarise(mean_gad7 = mean(gad7_sum_score, na.rm = TRUE),
+            sd_gad7 = sd(gad7_sum_score, na.rm = TRUE),
+            N = sum(!is.na(gad7_sum_score)),
+            .groups = "drop")  # Voorkomt foutmeldingen bij group_by
+
+# Zet de data in breed formaat met aparte kolommen voor Interventie en Controle
+mean_scores_wide_gad7 <- mean_scores_gad7 %>%
+  pivot_wider(names_from = Randomization.Group, 
+              values_from = c(mean_gad7, sd_gad7, N), 
+              names_glue = "{Randomization.Group}_{.value}")
+
+# Print tabel in het nieuwe format
+print(mean_scores_wide_gad7)
+
+
+```
+
+```{r}
+ggplot(mean_scores_wide_gad7, aes(x = Timepoint)) +
+  geom_line(aes(y = Control_mean_gad7, group = 1, color = "Control"), size = 1) +
+  geom_line(aes(y = Intervention_mean_gad7, group = 1, color = "Intervention"), size = 1) +
+  geom_point(aes(y = Control_mean_gad7, color = "Control"), size = 3) +
+  geom_point(aes(y = Intervention_mean_gad7, color = "Intervention"), size = 3) +
+  labs(title = "Verandering in GAD-7 Scores Over Tijd",
+       x = "Timepoint",
+       y = "Gemiddelde GAD-7 Score") +
+  theme_minimal() +
+  scale_color_manual(name = "Groep", values = c("Control" = "red", "Intervention" = "blue"))
+
+```
+
+# Lineair Mixed Model (LMM) voor GAD-7
+```{r}
+# Run Linear Mixed Model voor GAD-7
+lmm_gad7 <- lmer(gad7_sum_score ~ gad7_baseline_score + Randomization.Group * Timepoint + 
+                   (1 | Castor.Participant.ID),
+                 data = pp_final, REML = FALSE)
+
+# Samenvatting van het model
+summary(lmm_gad7)
+
+
+```
+
+#  Stap 1b: Estimated marginal means (EMMs) voor GAD-7
+```{r}
+# 1. Bereken EMMs per groep per tijdspunt
+emm_gad7 <- emmeans(lmm_gad7, ~ Randomization.Group | Timepoint)
+print(emm_gad7)
+
+# 2. Bereken groepsverschillen (interventie - controle)
+contrast_raw_gad7 <- contrast(emm_gad7, method = "revpairwise", adjust = "none")
+contrast_ci_gad7 <- confint(contrast_raw_gad7)
+
+# 3. Zet CI en p-value samen in één data frame
+contrast_df_gad7 <- as.data.frame(contrast_ci_gad7) %>%
+  mutate(
+    `Difference (95% CI)` = paste0(round(estimate, 2), " (", round(lower.CL, 2), ", ", round(upper.CL, 2), ")"),
+    `p-value` = ifelse(as.data.frame(contrast_raw_gad7)$p.value < .001, "<.001",
+                       round(as.data.frame(contrast_raw_gad7)$p.value, 3))
+  ) %>%
+  select(Timepoint, `Difference (95% CI)`, `p-value`)
+
+# 4. Print de overzichtelijke tabel
+print(contrast_df_gad7)
+
+```
+
+# Stap 1c: Cohen’s d op basis van EMM-verschil en gepoolde SD
+```{r}
+# 1. Haal de groeps-EMMs per tijdstip uit de emmeans-output
+emm_df_gad7 <- as.data.frame(emm_gad7)
+
+# 2. Herschik EMMs
+emm_wide_gad7 <- emm_df_gad7 %>%
+  select(Timepoint, Randomization.Group, emmean) %>%
+  pivot_wider(names_from = Randomization.Group, values_from = emmean)
+
+# 3. Voeg verschil toe
+emm_wide_gad7 <- emm_wide_gad7 %>%
+  mutate(emm_diff = Intervention - Control)
+
+# 4. Bereken gepoolde SD per tijdstip
+sd_data_gad7 <- pp_final %>%
+  filter(Timepoint %in% c("T2", "T3", "T4")) %>%
+  group_by(Timepoint, Randomization.Group) %>%
+  summarise(sd = sd(gad7_sum_score, na.rm = TRUE),
+            n = sum(!is.na(gad7_sum_score)),
+            .groups = "drop") %>%
+  pivot_wider(names_from = Randomization.Group, values_from = c(sd, n)) %>%
+  mutate(
+    pooled_sd = sqrt(((n_Control - 1) * sd_Control^2 + (n_Intervention - 1) * sd_Intervention^2) /
+                     (n_Control + n_Intervention - 2))
+  )
+
+# 5. Voeg toe aan EMM-tabel
+final_table_gad7 <- left_join(emm_wide_gad7, sd_data_gad7 %>% select(Timepoint, pooled_sd), by = "Timepoint") %>%
+  mutate(cohens_d = round(emm_diff / pooled_sd, 2))
+
+# 6. Print
+print(final_table_gad7 %>% select(Timepoint, Control, Intervention, emm_diff, pooled_sd, cohens_d))
+
+```
+
+#  Rapportagetabel voor GAD-7
+```{r}
+# 1. Bereken contrasten opnieuw (voor CI én p-waarden)
+contrast_raw_gad7 <- as.data.frame(contrast(emm_gad7, method = "revpairwise", adjust = "none"))
+contrast_ci_gad7 <- confint(contrast(emm_gad7, method = "revpairwise", adjust = "none"))
+
+# 2. Combineer CI en p-waarden
+contrast_df_gad7 <- contrast_ci_gad7 %>%
+  mutate(p.value = contrast_raw_gad7$p.value) %>%
+  mutate(
+    `Difference (95% CI)` = paste0(round(estimate, 2), " (", round(lower.CL, 2), ", ", round(upper.CL, 2), ")"),
+    `p-value` = ifelse(p.value < .001, "<.001", round(p.value, 3))
+  ) %>%
+  select(Timepoint, `Difference (95% CI)`, `p-value`)
+
+# 3. EMM per groep met CI
+emm_ci_gad7 <- as.data.frame(emm_gad7) %>%
+  mutate(
+    label = paste0(round(emmean, 1), " (", round(lower.CL, 1), ", ", round(upper.CL, 1), ")")
+  ) %>%
+  select(Timepoint, Randomization.Group, label) %>%
+  pivot_wider(names_from = Randomization.Group, values_from = label,
+              names_glue = "{Randomization.Group} EMM (95% CI)")
+
+# 4. Descriptieve statistieken
+descriptives_gad7 <- mean_scores_gad7 %>%
+  filter(Timepoint %in% c("T2", "T3", "T4")) %>%
+  mutate(
+    `M (SD)` = paste0(round(mean_gad7, 1), " (", round(sd_gad7, 1), ")")
+  ) %>%
+  select(Timepoint, Randomization.Group, `M (SD)`) %>%
+  pivot_wider(names_from = Randomization.Group, values_from = `M (SD)`,
+              names_glue = "{Randomization.Group} M (SD)")
+
+# 5. Voeg Cohen’s d toe
+cohens_d_df_gad7 <- final_table_gad7 %>%
+  select(Timepoint, `Cohen’s d` = cohens_d)
+
+# 6. Combineer alles
+gad7_table <- descriptives_gad7 %>%
+  left_join(emm_ci_gad7, by = "Timepoint") %>%
+  left_join(contrast_df_gad7, by = "Timepoint") %>%
+  left_join(cohens_d_df_gad7, by = "Timepoint") %>%
+  mutate(Outcome = "GAD-7") %>%
+  select(
+    Outcome, Timepoint,
+    `Intervention M (SD)`, `Control M (SD)`,
+    `Intervention EMM (95% CI)`, `Control EMM (95% CI)`,
+    `Difference (95% CI)`, `p-value`, `Cohen’s d`
+  )
+
+# Print de tabel
+print(gad7_table)
+
+```
+
+
+# Residuals controleren
+```{r}
+# Plot de modelresiduen
+plot(lmm_gad7)
+
+# Residuals vs fitted values plotten
+residuals_gad7 <- residuals(lmm_gad7)
+fitted_values_gad7 <- fitted(lmm_gad7)
+
+ggplot(data = data.frame(residuals_gad7, fitted_values_gad7), aes(x = fitted_values_gad7, y = residuals_gad7)) +
+  geom_point(alpha = 0.5) +  
+  geom_smooth(method = "loess", color = "red") +  
+  labs(title = "Residuals vs Fitted Values for GAD-7", x = "Fitted Values", y = "Residuals")
+
+
+```
+
+
+# Model Fit (Marginal & Conditional R²)
+```{r}
+# Bereken R² voor het model
+r2_values_gad7 <- r2(lmm_gad7)
+print(r2_values_gad7)
+
+
+```
+
+
+# PCL-5 ANALYSIS
+
+```{r}
+# Bereken gemiddelde PCL-5 scores per tijdpunt en groep, zonder T0
+mean_scores_pcl5 <- pp_final %>%
+  filter(Timepoint != "T0") %>%  # Verwijder T0
+  group_by(Randomization.Group, Timepoint) %>%
+  summarise(mean_pcl5 = mean(pcl5_sum_score, na.rm = TRUE),
+            sd_pcl5 = sd(pcl5_sum_score, na.rm = TRUE),
+            N = sum(!is.na(pcl5_sum_score)),
+            .groups = "drop")  # Voorkomt foutmeldingen bij group_by
+
+# Zet de data in breed formaat met aparte kolommen voor Interventie en Controle
+mean_scores_wide_pcl5 <- mean_scores_pcl5 %>%
+  pivot_wider(names_from = Randomization.Group, 
+              values_from = c(mean_pcl5, sd_pcl5, N), 
+              names_glue = "{Randomization.Group}_{.value}")
+
+# Print tabel in het nieuwe format
+print(mean_scores_wide_pcl5)
+
+```
+
+```{r}
+ggplot(mean_scores_wide_pcl5, aes(x = Timepoint)) +
+  geom_line(aes(y = Control_mean_pcl5, group = 1, color = "Control"), size = 1) +
+  geom_line(aes(y = Intervention_mean_pcl5, group = 1, color = "Intervention"), size = 1) +
+  geom_point(aes(y = Control_mean_pcl5, color = "Control"), size = 3) +
+  geom_point(aes(y = Intervention_mean_pcl5, color = "Intervention"), size = 3) +
+  labs(title = "Verandering in PCL-5 Scores Over Tijd",
+       x = "Timepoint",
+       y = "Gemiddelde PCL-5 Score") +
+  theme_minimal() +
+  scale_color_manual(name = "Groep", values = c("Control" = "red", "Intervention" = "blue"))
+
+```
+
+
+# Lineair Mixed Model (LMM) voor PCL-5
+```{r}
+# Run Linear Mixed Model voor PCL-5
+lmm_pcl5 <- lmer(pcl5_sum_score ~ pcl5_baseline_score + Randomization.Group * Timepoint + 
+                   (1 | Castor.Participant.ID),
+                 data = pp_final, REML = FALSE)
+
+
+# Samenvatting van het model
+summary(lmm_pcl5)
+
+```
+
+# Stap 1b: Estimated marginal means (EMMs) voor PCL-5
+```{r}
+# 1. Bereken EMMs per groep per tijdspunt
+emm_pcl5 <- emmeans(lmm_pcl5, ~ Randomization.Group | Timepoint)
+print(emm_pcl5)
+
+# 2. Bereken groepsverschillen (interventie - controle)
+contrast_raw_pcl5 <- contrast(emm_pcl5, method = "revpairwise", adjust = "none")
+contrast_ci_pcl5 <- confint(contrast_raw_pcl5)
+
+# 3. Zet CI en p-value samen in één data frame
+contrast_df_pcl5 <- as.data.frame(contrast_ci_pcl5) %>%
+  mutate(
+    `Difference (95% CI)` = paste0(round(estimate, 2), " (", round(lower.CL, 2), ", ", round(upper.CL, 2), ")"),
+    `p-value` = ifelse(as.data.frame(contrast_raw_pcl5)$p.value < .001, "<.001",
+                       round(as.data.frame(contrast_raw_pcl5)$p.value, 3))
+  ) %>%
+  select(Timepoint, `Difference (95% CI)`, `p-value`)
+
+# 4. Print de overzichtelijke tabel
+print(contrast_df_pcl5)
+
+```
+
+# Stap 1c: Cohen’s d op basis van EMM-verschil en gepoolde SD
+```{r}
+# 1. Haal de groeps-EMMs per tijdstip uit de emmeans-output
+emm_df_pcl5 <- as.data.frame(emm_pcl5)
+
+# 2. Herschik EMMs
+emm_wide_pcl5 <- emm_df_pcl5 %>%
+  select(Timepoint, Randomization.Group, emmean) %>%
+  pivot_wider(names_from = Randomization.Group, values_from = emmean)
+
+# 3. Voeg verschil toe
+emm_wide_pcl5 <- emm_wide_pcl5 %>%
+  mutate(emm_diff = Intervention - Control)
+
+# 4. Bereken gepoolde SD per tijdstip
+sd_data_pcl5 <- pp_final %>%
+  filter(Timepoint %in% c("T2", "T3", "T4")) %>%
+  group_by(Timepoint, Randomization.Group) %>%
+  summarise(sd = sd(pcl5_sum_score, na.rm = TRUE),
+            n = sum(!is.na(pcl5_sum_score)),
+            .groups = "drop") %>%
+  pivot_wider(names_from = Randomization.Group, values_from = c(sd, n)) %>%
+  mutate(
+    pooled_sd = sqrt(((n_Control - 1) * sd_Control^2 + (n_Intervention - 1) * sd_Intervention^2) /
+                     (n_Control + n_Intervention - 2))
+  )
+
+# 5. Voeg toe aan EMM-tabel
+final_table_pcl5 <- left_join(emm_wide_pcl5, sd_data_pcl5 %>% select(Timepoint, pooled_sd), by = "Timepoint") %>%
+  mutate(cohens_d = round(emm_diff / pooled_sd, 2))
+
+# 6. Print
+print(final_table_pcl5 %>% select(Timepoint, Control, Intervention, emm_diff, pooled_sd, cohens_d))
+
+```
+
+# Rapportagetabel voor PCL-5
+```{r}
+# 1. Bereken contrasten opnieuw (voor CI én p-waarden)
+contrast_raw_pcl5 <- as.data.frame(contrast(emm_pcl5, method = "revpairwise", adjust = "none"))
+contrast_ci_pcl5 <- confint(contrast(emm_pcl5, method = "revpairwise", adjust = "none"))
+
+# 2. Combineer CI en p-waarden
+contrast_df_pcl5 <- contrast_ci_pcl5 %>%
+  mutate(p.value = contrast_raw_pcl5$p.value) %>%
+  mutate(
+    `Difference (95% CI)` = paste0(round(estimate, 2), " (", round(lower.CL, 2), ", ", round(upper.CL, 2), ")"),
+    `p-value` = ifelse(p.value < .001, "<.001", round(p.value, 3))
+  ) %>%
+  select(Timepoint, `Difference (95% CI)`, `p-value`)
+
+# 3. EMM per groep met CI
+emm_ci_pcl5 <- as.data.frame(emm_pcl5) %>%
+  mutate(
+    label = paste0(round(emmean, 1), " (", round(lower.CL, 1), ", ", round(upper.CL, 1), ")")
+  ) %>%
+  select(Timepoint, Randomization.Group, label) %>%
+  pivot_wider(names_from = Randomization.Group, values_from = label,
+              names_glue = "{Randomization.Group} EMM (95% CI)")
+
+# 4. Descriptieve statistieken
+descriptives_pcl5 <- mean_scores_pcl5 %>%
+  filter(Timepoint %in% c("T2", "T3", "T4")) %>%
+  mutate(
+    `M (SD)` = paste0(round(mean_pcl5, 1), " (", round(sd_pcl5, 1), ")")
+  ) %>%
+  select(Timepoint, Randomization.Group, `M (SD)`) %>%
+  pivot_wider(names_from = Randomization.Group, values_from = `M (SD)`,
+              names_glue = "{Randomization.Group} M (SD)")
+
+# 5. Voeg Cohen’s d toe
+cohens_d_df_pcl5 <- final_table_pcl5 %>%
+  select(Timepoint, `Cohen’s d` = cohens_d)
+
+# 6. Combineer alles
+pcl5_table <- descriptives_pcl5 %>%
+  left_join(emm_ci_pcl5, by = "Timepoint") %>%
+  left_join(contrast_df_pcl5, by = "Timepoint") %>%
+  left_join(cohens_d_df_pcl5, by = "Timepoint") %>%
+  mutate(Outcome = "PCL-5") %>%
+  select(
+    Outcome, Timepoint,
+    `Intervention M (SD)`, `Control M (SD)`,
+    `Intervention EMM (95% CI)`, `Control EMM (95% CI)`,
+    `Difference (95% CI)`, `p-value`, `Cohen’s d`
+  )
+
+# Print de tabel
+print(pcl5_table)
+
+```
+
+# Residuals controleren
+```{r}
+# Plot de modelresiduen
+plot(lmm_pcl5)
+
+# Residuals vs fitted values plotten
+residuals_pcl5 <- residuals(lmm_pcl5)
+fitted_values_pcl5 <- fitted(lmm_pcl5)
+
+ggplot(data = data.frame(residuals_pcl5, fitted_values_pcl5), aes(x = fitted_values_pcl5, y = residuals_pcl5)) +
+  geom_point(alpha = 0.5) +  
+  geom_smooth(method = "loess", color = "red") +  
+  labs(title = "Residuals vs Fitted Values for PCL-5", x = "Fitted Values", y = "Residuals")
+
+```
+
+
+
+# Model Fit (Marginal & Conditional R²)
+```{r}
+# Bereken R² voor het model
+r2_values_pcl5 <- r2(lmm_pcl5)
+print(r2_values_pcl5)
+
+```
+
+
+# ##################################################################################################
+
+# EFFECTIVITEITSANALYSE - ADJUSTED FOR: GENDER, AGE, EDUCATION, HOURS/WEEK WORKING, RELATIONSHIPSTATUS, BTQ-TRAUMA, COVID-INFECTION 
+
+```{r}
+# ===================================================================================
+# HERGROEPEERDE COVARIATEN TOEVOEGEN AAN pp_final_adjusted
+# ===================================================================================
+
+library(dplyr)
+library(stringr)
+library(tidyr)
+
+# Begin met de originele dataset (alle timepoints) en voeg standaard covariaten toe
+pp_final_adjusted <- pp_final %>%
+  # -------------------------------
+  # Geslacht
+  mutate(gender = case_when(
+    screening_soc.01 == 1 ~ "Female",
+    screening_soc.01 == 2 ~ "Male",
+    screening_soc.01 == 3 ~ "Other",
+    TRUE ~ NA_character_
+  )) %>%
+  # -------------------------------
+  # Leeftijd
+  mutate(age = age) %>%
+  # -------------------------------
+  # Opleidingsniveau
+  mutate(education_level = case_when(
+    screening_soc.12 == 0 ~ "No education",
+    screening_soc.12 == 1 ~ "Primary",
+    screening_soc.12 == 2 ~ "Secondary",
+    screening_soc.12 == 3 ~ "Professional",
+    screening_soc.12 == 4 ~ "University",
+    TRUE ~ NA_character_
+  )) %>%
+  # -------------------------------
+  # BTQ-trauma (T1): minstens 1x 'ja'
+  group_by(Castor.Participant.ID) %>%
+  mutate(btq_trauma_ever = if_else(
+    Timepoint == "T1",
+    as.integer(sum(across(starts_with("btq")) == 1, na.rm = TRUE) > 0),
+    NA_integer_
+  )) %>%
+  ungroup() %>%
+  # -------------------------------
+  # COVID-infectie (baseline)
+  mutate(covid_infection = case_when(
+    covid19.baseline.01 == 0 ~ "No",
+    covid19.baseline.01 == 1 ~ "Most likely",
+    covid19.baseline.01 == 2 ~ "Confirmed",
+    TRUE ~ NA_character_
+  ))
+
+# ===================================================================================
+# RELATIESTATUS (hergroepeerd, T1)
+# ===================================================================================
+
+relationship_status_map <- tribble(
+  ~Other_Specified, ~New_Category,
+  "open_text_response", "In a steady relationship or married",
+  "open_text_response", "In a steady relationship or married",
+  "open_text_response", "In a steady relationship or married",
+  "open_text_response", "In a steady relationship or married",
+  "open_text_response", "Single",
+  "open_text_response", "Divorced or separated",
+  "open_text_response", "Single",
+  "open_text_response", "In a steady relationship or married"
+) %>% 
+  mutate(Other_Specified = str_to_lower(str_trim(Other_Specified)))
+
+relationship_data <- pp_final %>%
+  filter(Timepoint == "T1") %>%
+  select(Castor.Participant.ID, baseline_soc.1, baseline_soc.1.1) %>%
+  mutate(
+    Relationship_Status = case_when(
+      baseline_soc.1 == 0 ~ "Single",
+      baseline_soc.1 == 1 ~ "In a steady relationship or married",
+      baseline_soc.1 == 2 ~ "Divorced or separated",
+      baseline_soc.1 == 3 ~ "Widowed",
+      baseline_soc.1 == 4 ~ "Other",
+      TRUE ~ NA_character_
+    )
+  ) %>%
+  mutate(Other_Specified_lower = str_to_lower(str_trim(baseline_soc.1.1))) %>%
+  left_join(relationship_status_map, by = c("Other_Specified_lower" = "Other_Specified")) %>%
+  mutate(relationship_status_grouped = coalesce(New_Category, Relationship_Status)) %>%
+  select(Castor.Participant.ID, relationship_status_grouped)
+
+pp_final_adjusted <- left_join(pp_final_adjusted, relationship_data, by = "Castor.Participant.ID")
+
+# ===================================================================================
+# HERGROEPEERDE SECTOR EN WERKUREN TOEVOEGEN (zoals in de sociodemografische analyse)
+# ===================================================================================
+
+# Definieer eerst de lijst van sectoren waarvoor de werkurenvraag is gesteld.
+# In jouw sociodemografische analyse werden de werkuren enkel gemeten bij de 167 deelnemers:
+working_sectors_asked <- c(
+  "Education", "Agriculture", "Construction and installation", 
+  "Industry (incl. mechanical and electrical sector)", "Transport (goods and people)", 
+  "Commercial", "Healthcare", "Cleaning", "Arts", 
+  "Entertainment, sports and media", "Military, civil services, police",
+  "Finance and economy", "Sales and services and hospitality (incl. restaurants and bars)",
+  "Office and administrative support", "Employment bursaries financed by Municipalities, NGOs or other systems",
+  "Volunteering", "Other"
+)
+
+# Recode-tabel voor 'Other'-antwoorden (zoals eerder)
+sector_recode_map <- tribble(
+  ~Other_Specified, ~New_Category,
+  "open_text_response", "Education",
+  "open_text_response", "Industry (incl. mechanical and electrical sector)",
+  "open_text_response", "Not applicable (I do have the right to work, but I do not currently work)",
+  "open_text_response", "Transport (goods and people)",
+  "open_text_response", "Commercial",
+  "open_text_response", "Transport (goods and people)",
+  "open_text_response", "Industry (incl. mechanical and electrical sector)",
+  "open_text_response", "Industry (incl. mechanical and electrical sector)",
+  "open_text_response", "Industry (incl. mechanical and electrical sector)",
+  "open_text_response", "Industry (incl. mechanical and electrical sector)",
+  "open_text_response", "Commercial",
+  "open_text_response", "Employment bursaries financed by Municipalities, NGOs or other systems",
+  "open_text_response", "Education",
+  "open_text_response", "Employment bursaries financed by Municipalities, NGOs or other systems",
+  "open_text_response", "Healthcare",
+  "open_text_response", "Transport (goods and people)",
+  "open_text_response", "Office and administrative support",
+  "open_text_response", "Not applicable (I do have the right to work, but I do not currently work)",
+  "open_text_response", "Construction and installation",
+  "open_text_response", "Transport (goods and people)",
+  "open_text_response", "Agriculture",
+  "open_text_response", "Construction and installation"
+) %>% 
+  mutate(Other_Specified = str_to_lower(str_trim(Other_Specified)))
+
+# Stap 1: Maak een unieke T0-tabel met de hergroepeerde sectoren
+T0_sector <- pp_final %>%
+  filter(Timepoint == "T0") %>%
+  select(Castor.Participant.ID, screening_soc.14, screening_soc.14.1) %>%
+  mutate(
+    sector_label = case_when(
+      screening_soc.14 == 1 ~ "Student",
+      screening_soc.14 == 2 ~ "Education",
+      screening_soc.14 == 3 ~ "Agriculture",
+      screening_soc.14 == 4 ~ "Construction and installation",
+      screening_soc.14 == 5 ~ "Industry (incl. mechanical and electrical sector)",
+      screening_soc.14 == 6 ~ "Transport (goods and people)",
+      screening_soc.14 == 7 ~ "Commercial",
+      screening_soc.14 == 8 ~ "Healthcare",
+      screening_soc.14 == 9 ~ "Cleaning",
+      screening_soc.14 == 10 ~ "Arts",
+      screening_soc.14 == 11 ~ "Entertainment, sports and media",
+      screening_soc.14 == 12 ~ "Military, civil services, police",
+      screening_soc.14 == 13 ~ "Finance and economy",
+      screening_soc.14 == 14 ~ "Sales and services and hospitality (incl. restaurants and bars)",
+      screening_soc.14 == 15 ~ "Office and administrative support",
+      screening_soc.14 == 16 ~ "Employment bursaries financed by Municipalities, NGOs or other systems",
+      screening_soc.14 == 17 ~ "Volunteering",
+      screening_soc.14 == 18 ~ "Not applicable (I do not have the right to work)",
+      screening_soc.14 == 19 ~ "Not applicable (I do have the right to work, but I do not currently work)",
+      screening_soc.14 == 20 ~ "Other",
+      TRUE ~ "Missing"
+    ),
+    Other_Specified = ifelse(sector_label == "Other", screening_soc.14.1, NA),
+    Other_Specified_lower = str_to_lower(str_trim(Other_Specified))
+  ) %>%
+  mutate(
+    Sector = ifelse(sector_label == "Other" & (is.na(Other_Specified) | str_trim(Other_Specified) == ""),
+                    "Missing", sector_label)
+  )
+
+# Stap 2: Recode "Other"-antwoorden
+T0_sector <- T0_sector %>%
+  left_join(sector_recode_map, by = c("Other_Specified_lower" = "Other_Specified")) %>%
+  mutate(sector_final = case_when(
+    !is.na(New_Category) ~ New_Category,
+    TRUE ~ Sector
+  )) %>%
+  select(Castor.Participant.ID, screening_soc.14, sector_final)
+
+# Stap 3: Haal de werkuren op (T0) in long format
+hours_data <- pp_final %>%
+  filter(Timepoint == "T0") %>%
+  select(Castor.Participant.ID, 
+         matches("^screening_soc\\.14\\.(2|3|4|5|6|7|8|9|10|11|12|13|14|15|16|17|18)$")) %>%
+  pivot_longer(cols = -Castor.Participant.ID, names_to = "ColName", values_to = "Hours_Worked") %>%
+  mutate(Sector_Code = as.numeric(str_remove(ColName, "screening_soc\\.14\\.")))
+
+# Stap 4: Koppel T0-sectoren met werkuren.
+# We gebruiken de voorwaarde: de oorspronkelijke code (screening_soc.14) komt overeen met Sector_Code,
+# of als screening_soc.14 == 20 (Other) en Sector_Code == 18 (de kolom voor de werkurenvraag bij Other).
+combined_work <- T0_sector %>%
+  left_join(hours_data, by = "Castor.Participant.ID") %>%
+  filter(screening_soc.14 == Sector_Code | (screening_soc.14 == 20 & Sector_Code == 18))
+
+# Stap 5: Voor de werkuren: alleen voor deelnemers in sectoren waarvoor de werkurenvraag werd gesteld.
+# Als de deelnemer in een sector zit waarvoor de vraag niet werd gesteld (bv. Student, Not applicable, Missing),
+# dan blijft work_hours_final NA.
+combined_work <- combined_work %>%
+  mutate(work_hours_final = if_else(sector_final %in% working_sectors_asked, Hours_Worked, NA_real_))
+
+# Stap 6: Maak een unieke tabel per deelnemer (één werkurenwaarde per Castor.Participant.ID)
+T0_combined <- combined_work %>%
+  group_by(Castor.Participant.ID) %>%
+  summarise(
+    work_hours_final = first(work_hours_final),
+    sector_final = first(sector_final),
+    .groups = "drop"
+  )
+# T0_combined moet 167 rijen bevatten (deelnemers die de vraag kregen)
+
+# Stap 7: Voeg de T0-waarden voor sector en werkuren toe aan de ITT-dataset.
+# Omdat we alle deelnemers als covariaat willen meenemen (ook als ze geen werkuren hebben),
+# gebruiken we een left join.
+pp_final_adjusted <- pp_final_adjusted %>%
+  left_join(T0_sector %>% select(Castor.Participant.ID, sector_final), by = "Castor.Participant.ID") %>%
+  left_join(T0_combined %>% select(Castor.Participant.ID, work_hours_final), by = "Castor.Participant.ID")
+
+```
+
+```{r}
+# ==========================================
+# Baseline-waarden kopiëren naar alle tijdspunten
+# ==========================================
+
+# Haal de baseline-covariaten (T0 of T1) op en plak ze naar alle tijdspunten (ITT + PP)
+baseline_covariates <- pp_final_adjusted %>%
+  filter(Timepoint %in% c("T0", "T1")) %>%
+  group_by(Castor.Participant.ID) %>%
+  summarise(
+    gender_baseline = first(na.omit(gender)),
+    age_baseline = first(na.omit(age)),
+    education_baseline = first(na.omit(education_level)),
+    sector_baseline = first(na.omit(sector_final)),
+    work_hours_baseline = first(na.omit(work_hours_final)),
+    relationship_status_baseline = first(na.omit(relationship_status_grouped)),
+    btq_trauma_ever_baseline = first(na.omit(btq_trauma_ever)),
+    covid_infection_baseline = first(na.omit(covid_infection)),
+    .groups = "drop"
+  )
+
+# Voeg deze baseline-covariaten toe aan alle rijen in pp_final_adjusted
+pp_final_adjusted <- pp_final_adjusted %>%
+  left_join(baseline_covariates, by = "Castor.Participant.ID")
+```
+
+
+
+```{r}
+cat("\n=== Gender (baseline) ===\n")
+pp_final_adjusted %>%
+  filter(Timepoint == "T0") %>%
+  count(gender_baseline) %>%
+  mutate(Percentage = round((n / sum(n[!is.na(gender_baseline)])) * 100, 1)) %>%
+  print()
+
+cat("\n=== Age (baseline) ===\n")
+pp_final_adjusted %>%
+  filter(Timepoint == "T0") %>%
+  summarise(
+    N = sum(!is.na(age_baseline)),
+    Missing = sum(is.na(age_baseline)),
+    Min = min(age_baseline, na.rm = TRUE),
+    Max = max(age_baseline, na.rm = TRUE),
+    Mean = round(mean(age_baseline, na.rm = TRUE), 1),
+    SD = round(sd(age_baseline, na.rm = TRUE), 1)
+  ) %>%
+  print()
+
+cat("\n=== Education level (baseline) ===\n")
+pp_final_adjusted %>%
+  filter(Timepoint == "T0") %>%
+  count(education_baseline) %>%
+  mutate(Percentage = round((n / sum(n[!is.na(education_baseline)])) * 100, 1)) %>%
+  print()
+
+cat("\n=== Relationship status (baseline) ===\n")
+pp_final_adjusted %>%
+  filter(Timepoint == "T0") %>%
+  count(relationship_status_baseline) %>%
+  mutate(Percentage = round((n / sum(n[!is.na(relationship_status_baseline)])) * 100, 1)) %>%
+  print()
+
+cat("\n=== BTQ trauma (baseline) ===\n")
+pp_final_adjusted %>%
+  filter(Timepoint == "T0") %>%
+  mutate(btq_trauma_label = case_when(
+    btq_trauma_ever_baseline == 1 ~ "Minstens 1 keer Ja",
+    btq_trauma_ever_baseline == 0 ~ "Geen enkele keer Ja",
+    TRUE ~ "Missing"
+  )) %>%
+  count(btq_trauma_label) %>%
+  mutate(Percentage = round((n / sum(n[btq_trauma_label != "Missing"])) * 100, 1)) %>%
+  print()
+
+cat("\n=== COVID infection (baseline) ===\n")
+pp_final_adjusted %>%
+  filter(Timepoint == "T0") %>%
+  count(covid_infection_baseline) %>%
+  mutate(Percentage = round((n / sum(n[!is.na(covid_infection_baseline)])) * 100, 1)) %>%
+  print()
+
+cat("\n=== Sector (baseline) ===\n")
+pp_final_adjusted %>%
+  filter(Timepoint == "T0") %>%
+  count(sector_baseline) %>%
+  mutate(Percentage = round((n / sum(n[!is.na(sector_baseline)])) * 100, 1)) %>%
+  print()
+
+cat("\n=== Work hours (baseline) ===\n")
+pp_final_adjusted %>%
+  filter(Timepoint == "T0") %>%
+  summarise(
+    N = sum(!is.na(work_hours_baseline)),
+    Missing = sum(is.na(work_hours_baseline)),
+    Min = min(work_hours_baseline, na.rm = TRUE),
+    Max = max(work_hours_baseline, na.rm = TRUE),
+    Mean = round(mean(work_hours_baseline, na.rm = TRUE), 1),
+    SD = round(sd(work_hours_baseline, na.rm = TRUE), 1)
+  ) %>%
+  print()
+
+```
+
+# ================================================================================
+
+# Adjusted LMM voor PHQ‑ADS
+```{r}
+# Stap 1: Adjusted LMM voor PHQ-ADS
+lmm_phq_ads_adjusted <- lmer(
+  phq_ads_sum_score ~ phq_ads_baseline_score + 
+    gender_baseline + age_baseline + education_baseline +
+    work_hours_baseline + relationship_status_baseline + 
+    btq_trauma_ever_baseline + covid_infection_baseline +
+    Randomization.Group * Timepoint + 
+    (1 | Castor.Participant.ID),
+  data = pp_final_adjusted,
+  REML = FALSE
+)
+
+# Samenvatting van het model
+summary(lmm_phq_ads_adjusted)
+
+
+
+```
+
+# Stap 1b – Estimated Marginal Means (EMMs) en verschillen (adjusted model)
+```{r}
+library(emmeans)
+
+# 1. Bereken EMMs per groep per tijdspunt op basis van het adjusted model
+emm_phq_ads_adjusted <- emmeans(lmm_phq_ads_adjusted, ~ Randomization.Group | Timepoint)
+print(emm_phq_ads_adjusted)
+
+# 2. Bereken groepsverschillen (interventie - controle)
+contrast_raw_adj <- contrast(emm_phq_ads_adjusted, method = "revpairwise", adjust = "none")
+contrast_ci_adj <- confint(contrast_raw_adj)
+
+# 3. Zet CI en p-value samen in één overzichtelijke tabel
+contrast_df_adj <- as.data.frame(contrast_ci_adj) %>%
+  mutate(p.value = as.data.frame(contrast_raw_adj)$p.value) %>%
+  mutate(
+    `Difference (95% CI)` = paste0(
+      round(estimate, 2), " (", round(lower.CL, 2), ", ", round(upper.CL, 2), ")"
+    ),
+    `p-value` = ifelse(p.value < .001, "<.001", round(p.value, 3))
+  ) %>%
+  select(Timepoint, `Difference (95% CI)`, `p-value`)
+
+# Bekijk de tabel met verschillen per tijdspunt
+print(contrast_df_adj)
+
+```
+
+# Stap 1c – Cohen’s d berekenen (adjusted model)
+```{r}
+# 1. Haal de groeps-EMMs per tijdstip uit het adjusted model
+emm_df_adj <- as.data.frame(emm_phq_ads_adjusted)
+
+# 2. Herschik EMMs: zet interventie en controle onder elkaar per tijdstip
+emm_wide_adj <- emm_df_adj %>%
+  select(Timepoint, Randomization.Group, emmean) %>%
+  pivot_wider(names_from = Randomization.Group, values_from = emmean)
+
+# 3. Voeg het groepsverschil toe
+emm_wide_adj <- emm_wide_adj %>%
+  mutate(emm_diff = Intervention - Control)
+
+# 4. Bereken gepoolde SD per tijdstip op basis van originele (unadjusted) data
+sd_data_adj <- pp_final_adjusted %>%
+  filter(Timepoint %in% c("T2", "T3", "T4")) %>%
+  group_by(Timepoint, Randomization.Group) %>%
+  summarise(sd = sd(phq_ads_sum_score, na.rm = TRUE),
+            n = sum(!is.na(phq_ads_sum_score)),
+            .groups = "drop") %>%
+  pivot_wider(names_from = Randomization.Group, values_from = c(sd, n)) %>%
+  mutate(
+    pooled_sd = sqrt(
+      ((n_Control - 1) * sd_Control^2 + (n_Intervention - 1) * sd_Intervention^2) /
+      (n_Control + n_Intervention - 2)
+    )
+  )
+
+# 5. Voeg gepoolde SD toe en bereken Cohen’s d
+final_table_adj <- left_join(emm_wide_adj, sd_data_adj %>% select(Timepoint, pooled_sd), by = "Timepoint") %>%
+  mutate(`Cohen’s d` = round(emm_diff / pooled_sd, 2))
+
+# 6. Print tabel
+print(final_table_adj %>% select(Timepoint, Control, Intervention, emm_diff, pooled_sd, `Cohen’s d`))
+
+```
+
+# Stap 2 – Maak een rapportagetabel (adjusted)
+```{r}
+# 1. Bereken contrasten voor groepsverschillen (inclusief p-waarden en CI’s)
+contrast_raw_adj <- as.data.frame(contrast(emm_phq_ads_adjusted, method = "revpairwise", adjust = "none"))
+contrast_ci_adj <- confint(contrast(emm_phq_ads_adjusted, method = "revpairwise", adjust = "none"))
+
+# 2. Combineer CI’s en p-waarden in één dataframe
+contrast_df_adj <- contrast_ci_adj %>%
+  mutate(p.value = contrast_raw_adj$p.value) %>%
+  mutate(
+    `Difference (95% CI)` = paste0(round(estimate, 2), " (", round(lower.CL, 2), ", ", round(upper.CL, 2), ")"),
+    `p-value` = ifelse(p.value < .001, "<.001", round(p.value, 3))
+  ) %>%
+  select(Timepoint, `Difference (95% CI)`, `p-value`)
+
+# 3. Haal EMM + 95% CI per groep op uit adjusted model
+emm_ci_adj <- as.data.frame(emm_phq_ads_adjusted) %>%
+  mutate(
+    label = paste0(round(emmean, 1), " (", round(lower.CL, 1), ", ", round(upper.CL, 1), ")")
+  ) %>%
+  select(Timepoint, Randomization.Group, label) %>%
+  pivot_wider(names_from = Randomization.Group, values_from = label,
+              names_glue = "{Randomization.Group} EMM (95% CI)")
+
+# 4. Voeg Cohen’s d toe
+cohens_d_df_adj <- final_table_adj %>%
+  select(Timepoint, `Cohen’s d`)
+
+# 5. Voeg alles samen in één overzichtelijke tabel
+phq_ads_adjusted_table <- emm_ci_adj %>%
+  left_join(contrast_df_adj, by = "Timepoint") %>%
+  left_join(cohens_d_df_adj, by = "Timepoint") %>%
+  mutate(Outcome = "PHQ-ADS") %>%
+  select(
+    Outcome, Timepoint,
+    `Intervention EMM (95% CI)`, `Control EMM (95% CI)`,
+    `Difference (95% CI)`, `p-value`, `Cohen’s d`
+  )
+
+# 6. Print de tabel
+print(phq_ads_adjusted_table)
+
+```
+
+# ================================================================================
+# Adjusted LMM voor PHQ-9
+
+# Stap 1: Adjusted Linear Mixed Model voor PHQ-9
+```{r}
+# Run adjusted Linear Mixed Model voor PHQ-9 (met baselinecorrectie en covariaten)
+lmm_phq9_adjusted <- lmer(phq9_sum_score ~ phq9_baseline_score + Randomization.Group * Timepoint +
+                            gender_baseline + age_baseline + education_baseline + 
+                            work_hours_baseline + relationship_status_baseline + 
+                            btq_trauma_ever_baseline + covid_infection_baseline +
+                            (1 | Castor.Participant.ID),
+                          data = pp_final_adjusted, REML = FALSE)
+
+# Bekijk het model
+summary(lmm_phq9_adjusted)
+
+```
+
+# Stap 1b: Estimated Marginal Means (EMMs) + contrasten + p-waarden
+```{r}
+# Laad emmeans
+library(emmeans)
+
+# 1. Bereken EMMs per groep per tijdspunt
+emm_phq9_adjusted <- emmeans(lmm_phq9_adjusted, ~ Randomization.Group | Timepoint)
+print(emm_phq9_adjusted)
+
+# 2. Contrast: groepsverschil interventie - controle
+contrast_raw_phq9 <- as.data.frame(contrast(emm_phq9_adjusted, method = "revpairwise", adjust = "none"))
+contrast_ci_phq9 <- confint(contrast(emm_phq9_adjusted, method = "revpairwise", adjust = "none"))
+
+# 3. Combineer CI’s en p-waarden
+contrast_df_phq9 <- contrast_ci_phq9 %>%
+  mutate(p.value = contrast_raw_phq9$p.value) %>%
+  mutate(
+    `Difference (95% CI)` = paste0(round(estimate, 2), " (", 
+                                   round(lower.CL, 2), ", ", round(upper.CL, 2), ")"),
+    `p-value` = ifelse(p.value < .001, "<.001", round(p.value, 3))
+  ) %>%
+  select(Timepoint, `Difference (95% CI)`, `p-value`)
+
+```
+
+# Stap 1c: Bereken Cohen’s d (op basis van EMM-verschil en gepoolde SD)
+```{r}
+# 1. Haal EMMs op
+emm_df_phq9 <- as.data.frame(emm_phq9_adjusted)
+
+# 2. Zet EMMs in wide format
+emm_wide_phq9 <- emm_df_phq9 %>%
+  select(Timepoint, Randomization.Group, emmean) %>%
+  pivot_wider(names_from = Randomization.Group, values_from = emmean) %>%
+  mutate(emm_diff = Intervention - Control)
+
+# 3. Bereken gepoolde SD per tijdstip uit de originele data
+sd_data_phq9 <- pp_final_adjusted %>%
+  filter(Timepoint %in% c("T2", "T3", "T4")) %>%
+  group_by(Timepoint, Randomization.Group) %>%
+  summarise(
+    sd = sd(phq9_sum_score, na.rm = TRUE),
+    n = sum(!is.na(phq9_sum_score)),
+    .groups = "drop"
+  ) %>%
+  pivot_wider(names_from = Randomization.Group, values_from = c(sd, n)) %>%
+  mutate(
+    pooled_sd = sqrt(((n_Control - 1) * sd_Control^2 + (n_Intervention - 1) * sd_Intervention^2) /
+                       (n_Control + n_Intervention - 2))
+  )
+
+# 4. Combineer met de EMM-dataset en bereken Cohen’s d
+final_table_phq9 <- left_join(emm_wide_phq9, sd_data_phq9 %>% select(Timepoint, pooled_sd), by = "Timepoint") %>%
+  mutate(`Cohen’s d` = round(emm_diff / pooled_sd, 2))
+
+# 5. Tabel bekijken
+print(final_table_phq9 %>% select(Timepoint, Control, Intervention, emm_diff, pooled_sd, `Cohen’s d`))
+
+```
+
+# Stap 2: Maak nette rapportagetabel
+```{r}
+# 1. Bereken contrasten en CI’s (zijn eerder berekend)
+# 2. Combineer EMMs per groep
+emm_ci_phq9 <- as.data.frame(emm_phq9_adjusted) %>%
+  mutate(
+    label = paste0(round(emmean, 1), " (", 
+                   round(lower.CL, 1), ", ", round(upper.CL, 1), ")")
+  ) %>%
+  select(Timepoint, Randomization.Group, label) %>%
+  pivot_wider(names_from = Randomization.Group, values_from = label,
+              names_glue = "{Randomization.Group} EMM (95% CI)")
+
+# 3. Voeg alles samen
+phq9_adjusted_table <- emm_ci_phq9 %>%
+  left_join(contrast_df_phq9, by = "Timepoint") %>%
+  left_join(final_table_phq9 %>% select(Timepoint, `Cohen’s d`), by = "Timepoint") %>%
+  mutate(Outcome = "PHQ-9") %>%
+  select(
+    Outcome, Timepoint,
+    `Intervention EMM (95% CI)`, `Control EMM (95% CI)`,
+    `Difference (95% CI)`, `p-value`, `Cohen’s d`
+  )
+
+# 4. Print de tabel
+print(phq9_adjusted_table)
+
+```
+
+# ================================================================================
+
+# Adjusted LMM voor GAD-7
+
+# Stap 1: Adjusted Linear Mixed Model voor GAD-7
+```{r}
+# Run adjusted Linear Mixed Model voor GAD-7 met alle baselinecovariaten (inclusief baselinecorrectie)
+lmm_gad7_adjusted <- lmer(gad7_sum_score ~ gad7_baseline_score + Randomization.Group * Timepoint +
+                            gender_baseline + age_baseline + education_baseline +
+                            relationship_status_baseline + btq_trauma_ever_baseline +
+                            covid_infection_baseline + work_hours_baseline +
+                            (1 | Castor.Participant.ID),
+                          data = pp_final_adjusted, REML = FALSE)
+
+# Bekijk samenvatting
+summary(lmm_gad7_adjusted)
+
+```
+
+# Stap 1b: Estimated Marginal Means (EMMs) + contrasten + p-waarden
+```{r}
+# Bereken EMMs per groep per tijdspunt (adjusted)
+emm_gad7_adjusted <- emmeans(lmm_gad7_adjusted, ~ Randomization.Group | Timepoint)
+print(emm_gad7_adjusted)
+
+# Bereken groepsverschillen + betrouwbaarheidsintervallen
+contrast_raw_gad7 <- contrast(emm_gad7_adjusted, method = "revpairwise", adjust = "none")
+contrast_ci_gad7 <- confint(contrast_raw_gad7)
+
+# Combineer CI en p-waarden
+contrast_df_gad7 <- as.data.frame(contrast_ci_gad7) %>%
+  mutate(p.value = as.data.frame(contrast_raw_gad7)$p.value) %>%
+  mutate(
+    `Difference (95% CI)` = paste0(round(estimate, 2), " (", 
+                                   round(lower.CL, 2), ", ", round(upper.CL, 2), ")"),
+    `p-value` = ifelse(p.value < .001, "<.001", round(p.value, 3))
+  ) %>%
+  select(Timepoint, `Difference (95% CI)`, `p-value`)
+
+# Print
+print(contrast_df_gad7)
+
+```
+
+# Stap 1c: Cohen’s d – op basis van EMM verschil / pooled SD
+```{r}
+# 1. Haal de EMMs eruit
+emm_df_gad7 <- as.data.frame(emm_gad7_adjusted)
+
+# 2. Maak wide format met verschil
+emm_wide_gad7 <- emm_df_gad7 %>%
+  select(Timepoint, Randomization.Group, emmean) %>%
+  pivot_wider(names_from = Randomization.Group, values_from = emmean) %>%
+  mutate(emm_diff = Intervention - Control)
+
+# 3. Bereken gepoolde SD per tijdspunt
+sd_data_gad7 <- pp_final_adjusted %>%
+  filter(Timepoint %in% c("T2", "T3", "T4")) %>%
+  group_by(Timepoint, Randomization.Group) %>%
+  summarise(sd = sd(gad7_sum_score, na.rm = TRUE),
+            n = sum(!is.na(gad7_sum_score)),
+            .groups = "drop") %>%
+  pivot_wider(names_from = Randomization.Group, values_from = c(sd, n)) %>%
+  mutate(pooled_sd = sqrt(((n_Control - 1)*sd_Control^2 + (n_Intervention - 1)*sd_Intervention^2) /
+                            (n_Control + n_Intervention - 2)))
+
+# 4. Voeg SD en Cohen's d toe
+final_table_gad7 <- left_join(emm_wide_gad7, sd_data_gad7 %>% select(Timepoint, pooled_sd), by = "Timepoint") %>%
+  mutate(cohens_d = round(emm_diff / pooled_sd, 2))
+
+# 5. Print
+print(final_table_gad7 %>% select(Timepoint, Control, Intervention, emm_diff, pooled_sd, cohens_d))
+
+```
+
+# Netjes samengevoegde rapportagetabel
+```{r}
+# STAP 1d: Maak nette rapportagetabel voor GAD-7 (adjusted)
+
+# 1. Bereken contrasten en betrouwbaarheidsintervallen
+contrast_raw_gad7 <- contrast(emm_gad7_adjusted, method = "revpairwise", adjust = "none")
+contrast_ci_gad7 <- confint(contrast_raw_gad7)
+
+# 2. Zet contrasten om naar dataframe met p-waarde en CI-labels
+contrast_df_gad7 <- as.data.frame(contrast_ci_gad7) %>%
+  mutate(p.value = as.data.frame(contrast_raw_gad7)$p.value) %>%
+  mutate(
+    `Difference (95% CI)` = paste0(
+      round(estimate, 2), " (", round(lower.CL, 2), ", ", round(upper.CL, 2), ")"
+    ),
+    `p-value` = ifelse(p.value < .001, "<.001", round(p.value, 3))
+  ) %>%
+  select(Timepoint, `Difference (95% CI)`, `p-value`)
+
+# 3. Combineer EMMs per groep in nette labels
+emm_ci_gad7 <- as.data.frame(emm_gad7_adjusted) %>%
+  mutate(
+    label = paste0(round(emmean, 1), " (", 
+                   round(lower.CL, 1), ", ", round(upper.CL, 1), ")")
+  ) %>%
+  select(Timepoint, Randomization.Group, label) %>%
+  pivot_wider(names_from = Randomization.Group, values_from = label,
+              names_glue = "{Randomization.Group} EMM (95% CI)")
+
+# 4. Maak de eindtabel
+gad7_adjusted_table <- emm_ci_gad7 %>%
+  left_join(contrast_df_gad7, by = "Timepoint") %>%
+  left_join(final_table_gad7 %>% select(Timepoint, `Cohen’s d` = cohens_d), by = "Timepoint") %>%
+  mutate(Outcome = "GAD-7") %>%
+  select(
+    Outcome, Timepoint,
+    `Intervention EMM (95% CI)`, `Control EMM (95% CI)`,
+    `Difference (95% CI)`, `p-value`, `Cohen’s d`
+  )
+
+# 5. Bekijk de tabel
+print(gad7_adjusted_table)
+
+```
+
+# ================================================================================
+
+# Adjusted LMM voor PCL-5
+
+# Stap 1: Adjusted Linear Mixed Model voor PCL-5
+```{r}
+# STAP 1a: Run adjusted LMM voor PCL-5 (gecorrigeerd voor baseline en covariaten)
+lmm_pcl5_adjusted <- lmer(
+  pcl5_sum_score ~ pcl5_baseline_score + Randomization.Group * Timepoint +
+    gender_baseline + age_baseline + education_baseline +
+    relationship_status_baseline + btq_trauma_ever_baseline + covid_infection_baseline +
+    work_hours_baseline +
+    (1 | Castor.Participant.ID),
+  data = pp_final_adjusted,
+  REML = FALSE
+)
+
+# Bekijk de modeloutput
+summary(lmm_pcl5_adjusted)
+
+```
+
+# Stap 1b: Estimated Marginal Means en Contrasten
+```{r}
+# STAP 1b: Bereken EMMs en groepsverschillen voor PCL-5
+
+# 1. Estimated marginal means
+emm_pcl5_adjusted <- emmeans(lmm_pcl5_adjusted, ~ Randomization.Group | Timepoint)
+print(emm_pcl5_adjusted)
+
+# 2. Contrasten tussen groepen (interventie - controle) per tijdstip
+contrast_raw_pcl5 <- contrast(emm_pcl5_adjusted, method = "revpairwise", adjust = "none")
+contrast_ci_pcl5 <- confint(contrast_raw_pcl5)
+
+# 3. Combineer tot nette dataframe met CI + p-value
+contrast_df_pcl5 <- as.data.frame(contrast_ci_pcl5) %>%
+  mutate(p.value = as.data.frame(contrast_raw_pcl5)$p.value) %>%
+  mutate(
+    `Difference (95% CI)` = paste0(
+      round(estimate, 2), " (", round(lower.CL, 2), ", ", round(upper.CL, 2), ")"
+    ),
+    `p-value` = ifelse(p.value < .001, "<.001", round(p.value, 3))
+  ) %>%
+  select(Timepoint, `Difference (95% CI)`, `p-value`)
+
+# Print de contrastrijen
+print(contrast_df_pcl5)
+
+```
+
+# Stap 1c: Cohen's d berekenen op basis van EMM-verschil en gepoolde SD
+```{r}
+# STAP 1c: Bereken Cohen’s d op basis van gepoolde SD en EMM-verschillen
+
+# 1. Extract EMMs per groep
+emm_df_pcl5 <- as.data.frame(emm_pcl5_adjusted)
+
+# 2. Zet in wide format
+emm_wide_pcl5 <- emm_df_pcl5 %>%
+  select(Timepoint, Randomization.Group, emmean) %>%
+  pivot_wider(names_from = Randomization.Group, values_from = emmean)
+
+# 3. Bereken verschil
+emm_wide_pcl5 <- emm_wide_pcl5 %>%
+  mutate(emm_diff = Intervention - Control)
+
+# 4. Bereken gepoolde SD uit originele data
+sd_data_pcl5 <- pp_final_adjusted %>%
+  filter(Timepoint %in% c("T2", "T3", "T4")) %>%
+  group_by(Timepoint, Randomization.Group) %>%
+  summarise(
+    sd = sd(pcl5_sum_score, na.rm = TRUE),
+    n = sum(!is.na(pcl5_sum_score)),
+    .groups = "drop"
+  ) %>%
+  pivot_wider(names_from = Randomization.Group, values_from = c(sd, n)) %>%
+  mutate(
+    pooled_sd = sqrt(((n_Control - 1) * sd_Control^2 + (n_Intervention - 1) * sd_Intervention^2) /
+                       (n_Control + n_Intervention - 2))
+  )
+
+# 5. Voeg samen
+final_table_pcl5 <- left_join(emm_wide_pcl5, sd_data_pcl5 %>% select(Timepoint, pooled_sd), by = "Timepoint") %>%
+  mutate(cohens_d = round(emm_diff / pooled_sd, 2))
+
+# 6. Print de tabel
+print(final_table_pcl5 %>% select(Timepoint, Control, Intervention, emm_diff, pooled_sd, cohens_d))
+
+```
+
+# Eindrapportagetabel maken (EMMs, verschillen, p, d)
+```{r}
+# STAP 1d: Combineer alle output in nette eindtabel voor PCL-5 (adjusted)
+
+# 1. Zet EMMs om in labels
+emm_ci_pcl5 <- as.data.frame(emm_pcl5_adjusted) %>%
+  mutate(
+    label = paste0(round(emmean, 1), " (",
+                   round(lower.CL, 1), ", ", round(upper.CL, 1), ")")
+  ) %>%
+  select(Timepoint, Randomization.Group, label) %>%
+  pivot_wider(names_from = Randomization.Group, values_from = label,
+              names_glue = "{Randomization.Group} EMM (95% CI)")
+
+# 2. Combineer met contrastrijen en effectgrootte
+pcl5_adjusted_table <- emm_ci_pcl5 %>%
+  left_join(contrast_df_pcl5, by = "Timepoint") %>%
+  left_join(final_table_pcl5 %>% select(Timepoint, `Cohen’s d` = cohens_d), by = "Timepoint") %>%
+  mutate(Outcome = "PCL-5") %>%
+  select(
+    Outcome, Timepoint,
+    `Intervention EMM (95% CI)`, `Control EMM (95% CI)`,
+    `Difference (95% CI)`, `p-value`, `Cohen’s d`
+  )
+
+# 3. Print de eindtabel
+print(pcl5_adjusted_table)
+
+```
+

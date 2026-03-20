@@ -1,0 +1,2544 @@
+---
+title: "descriptives covid-19 questions"
+author: "RR"
+date: "2026-03-20"
+output: html_document
+---
+
+# Install readr package if not already installed
+# do this for each libary that you will load in the next step
+```{r setup, include=FALSE}
+#if (!requireNamespace("kableExtra", quietly = TRUE)) {
+#  install.packages("kableExtra")
+#}
+```
+
+# Load necessary libraries
+```{r}
+library(dplyr)
+library(tidyr)
+library(readr)    
+library(readxl)   
+library(knitr)   
+library(base)
+library(ggplot2)
+library(lme4)
+library(purrr)
+library(performance)
+library(lubridate)
+library(broom)
+library(tibble)
+library(stringr)
+library(car)
+library(kableExtra)
+```
+
+
+# Open a file dialog to select the file manually
+#```{r}
+#file_path <- file.choose()
+#```
+# Print the file path
+#```{r}
+#print(file_path)
+#```
+
+# Define the file paths for the datasets
+```{r}
+file_paths <- c(
+  "file path to dataset\merged_t0_t4_data_sumscores_without_excluded_participants.simple.code.csv"
+)
+```
+
+```{r}
+# Laad de dataset in
+summed_data <- read.csv(file_paths, stringsAsFactors = FALSE)
+
+```
+
+
+# View the columns of the data to verify
+```{r}
+#print(colnames(summed_data))
+```
+
+```{r}
+#View(summed_data)
+```
+
+# ##################################################################################################
+
+# COVID BASELINE QUESTIONS + COMPARISON BETWEEN RANODMIZATION GROUPS AT BASELINE
+
+# question 1
+# Have you ever been infected with COVID-19?
+
+```{r}
+# ============================================
+# 1) Filter data op T1 en selecteer COVID-infectievariabele
+# ============================================
+covid_infection_data <- summed_data %>%
+  filter(Timepoint == "T1") %>%
+  select(Castor.Participant.ID, covid19.baseline.01)
+
+# ============================================
+# 2) Definieer antwoordlabels en tel frequenties
+# ============================================
+infection_levels <- c(
+  "No",
+  "Most likely, but no formal test was done",
+  "Yes, confirmed by a formal COVID-19 test",
+  "Missing"
+)
+
+infection_counts <- tibble(
+  Answer = infection_levels,
+  Count = c(
+    sum(covid_infection_data$covid19.baseline.01 == 0, na.rm = TRUE),
+    sum(covid_infection_data$covid19.baseline.01 == 1, na.rm = TRUE),
+    sum(covid_infection_data$covid19.baseline.01 == 2, na.rm = TRUE),
+    sum(is.na(covid_infection_data$covid19.baseline.01))
+  )
+)
+
+# ============================================
+# 3) Bereken percentages (excl. missings)
+# ============================================
+total_nonmissing <- sum(!is.na(covid_infection_data$covid19.baseline.01))
+
+infection_counts <- infection_counts %>%
+  mutate(Percentage = if_else(
+    Answer != "Missing",
+    round((Count / total_nonmissing) * 100, 1),
+    NA_real_
+  ))
+
+# ============================================
+# 4) Voeg totaalrij toe
+# ============================================
+total_row <- tibble(
+  Answer = "Total",
+  Count = sum(infection_counts$Count, na.rm = TRUE),
+  Percentage = sum(infection_counts$Percentage, na.rm = TRUE)
+)
+
+infection_summary <- bind_rows(infection_counts, total_row)
+
+# ============================================
+# 5) Bekijk resultaat
+# ============================================
+print(infection_summary)
+# View(infection_summary)
+
+```
+
+```{r}
+# ============================================
+# 1) Filter T1-data en selecteer relevante variabelen
+# ============================================
+covid_infection_group_data <- summed_data %>%
+  filter(Timepoint == "T1") %>%
+  select(Castor.Participant.ID, Randomization.Group, covid19.baseline.01)
+
+# ============================================
+# 2) Tel per groep hoeveel deelnemers géén missende waarde hebben (voor percentage)
+# ============================================
+total_per_group <- covid_infection_group_data %>%
+  filter(!is.na(covid19.baseline.01)) %>%
+  group_by(Randomization.Group) %>%
+  summarise(Total_Nonmissing = n(), .groups = "drop")
+
+# ============================================
+# 3) Frequenties per groep per antwoordoptie
+# ============================================
+covid_summary_grouped <- covid_infection_group_data %>%
+  mutate(Answer = case_when(
+    covid19.baseline.01 == 0 ~ "No",
+    covid19.baseline.01 == 1 ~ "Most likely, but no formal test was done",
+    covid19.baseline.01 == 2 ~ "Yes, confirmed by a formal COVID-19 test",
+    is.na(covid19.baseline.01) ~ "Missing"
+  )) %>%
+  group_by(Randomization.Group, Answer) %>%
+  summarise(Count = n(), .groups = "drop") %>%
+  # Voeg alle mogelijke combinaties toe
+  tidyr::complete(Randomization.Group, Answer, fill = list(Count = 0)) %>%
+  left_join(total_per_group, by = "Randomization.Group") %>%
+  mutate(Percentage = if_else(
+    Answer != "Missing",
+    round((Count / Total_Nonmissing) * 100, 1),
+    NA_real_
+  )) %>%
+  select(-Total_Nonmissing)
+
+# ============================================
+# 4) Zet de tabel in breed formaat
+# ============================================
+covid_summary_wide <- covid_summary_grouped %>%
+  pivot_wider(
+    names_from = Randomization.Group,
+    values_from = c(Count, Percentage),
+    names_glue = "{Randomization.Group}_{.value}"
+  ) %>%
+  mutate(
+    Control_Count = replace_na(Control_Count, 0),
+    Intervention_Count = replace_na(Intervention_Count, 0)
+  )
+
+# ============================================
+# 5) Voeg totaalrij toe
+# ============================================
+total_row <- tibble(
+  Answer = "Total",
+  Control_Count = sum(covid_summary_wide$Control_Count, na.rm = TRUE),
+  Control_Percentage = sum(covid_summary_wide$Control_Percentage, na.rm = TRUE),
+  Intervention_Count = sum(covid_summary_wide$Intervention_Count, na.rm = TRUE),
+  Intervention_Percentage = sum(covid_summary_wide$Intervention_Percentage, na.rm = TRUE)
+)
+
+covid_summary_final <- bind_rows(covid_summary_wide, total_row)
+
+# ============================================
+# 6) Print de uiteindelijke tabel
+# ============================================
+print(covid_summary_final)
+# View(covid_summary_final)
+
+```
+
+
+```{r}
+# ============================================
+# 1) Maak kruistabel zonder 'Missing'
+# ============================================
+
+# Selecteer de relevante rijen uit de samenvatting
+covid_table <- covid_summary_final %>%
+  filter(Answer != "Missing", Answer != "Total") %>%
+  select(Answer, Control_Count, Intervention_Count) %>%
+  column_to_rownames("Answer") %>%
+  as.matrix()
+
+# Print de kruistabel ter controle
+cat("Kruistabel (zonder 'Missing'):\n")
+print(covid_table)
+
+```
+
+
+# =================================================
+
+# question 1.1
+# if not 'No': How severe were/are your COVID-19 symptoms?
+
+```{r}
+# ============================================
+# 1) Selecteer alleen deelnemers met infectie (mogelijk of bevestigd)
+# ============================================
+covid_symptoms_data <- summed_data %>%
+  filter(Timepoint == "T1") %>%
+  filter(covid19.baseline.01 %in% c(1, 2)) %>%
+  select(Castor.Participant.ID, covid19.baseline.01.1)
+
+# ============================================
+# 2) Maak overzicht met labels en tellingen
+# ============================================
+symptom_levels <- c(
+  "No or mild symptoms (not hospitalized)",
+  "Moderate symptoms (not hospitalized)",
+  "Severe symptoms (hospitalized)",
+  "Missing"
+)
+
+symptom_counts <- tibble(
+  Answer = symptom_levels,
+  Count = c(
+    sum(covid_symptoms_data$covid19.baseline.01.1 == 0, na.rm = TRUE),
+    sum(covid_symptoms_data$covid19.baseline.01.1 == 1, na.rm = TRUE),
+    sum(covid_symptoms_data$covid19.baseline.01.1 == 2, na.rm = TRUE),
+    sum(is.na(covid_symptoms_data$covid19.baseline.01.1))
+  )
+)
+
+# ============================================
+# 3) Bereken percentage (excl. missings)
+# ============================================
+total_nonmissing <- sum(!is.na(covid_symptoms_data$covid19.baseline.01.1))
+
+symptom_counts <- symptom_counts %>%
+  mutate(Percentage = if_else(
+    Answer != "Missing",
+    round((Count / total_nonmissing) * 100, 1),
+    NA_real_
+  ))
+
+# ============================================
+# 4) Voeg totaalrij toe
+# ============================================
+total_row <- tibble(
+  Answer = "Total",
+  Count = sum(symptom_counts$Count),
+  Percentage = sum(symptom_counts$Percentage, na.rm = TRUE)
+)
+
+symptom_summary <- bind_rows(symptom_counts, total_row)
+
+# ============================================
+# 5) Print output
+# ============================================
+print(symptom_summary)
+# View(symptom_summary)
+```
+
+```{r}
+# ============================================
+# 1) Selecteer deelnemers met mogelijke of bevestigde infectie
+# ============================================
+covid_symptoms_group_data <- summed_data %>%
+  filter(Timepoint == "T1") %>%
+  filter(covid19.baseline.01 %in% c(1, 2)) %>%
+  select(Castor.Participant.ID, Randomization.Group, covid19.baseline.01.1)
+
+# ============================================
+# 2) Bereken totaal per groep (excl. missings)
+# ============================================
+group_totals <- covid_symptoms_group_data %>%
+  filter(!is.na(covid19.baseline.01.1)) %>%
+  group_by(Randomization.Group) %>%
+  summarise(Group_Total = n(), .groups = "drop")
+
+# ============================================
+# 3) Label antwoorden en tel per groep
+# ============================================
+symptom_group_summary <- covid_symptoms_group_data %>%
+  mutate(Answer = case_when(
+    covid19.baseline.01.1 == 0 ~ "No or mild symptoms (not hospitalized)",
+    covid19.baseline.01.1 == 1 ~ "Moderate symptoms (not hospitalized)",
+    covid19.baseline.01.1 == 2 ~ "Severe symptoms (hospitalized)",
+    is.na(covid19.baseline.01.1) ~ "Missing"
+  )) %>%
+  group_by(Randomization.Group, Answer) %>%
+  summarise(Count = n(), .groups = "drop") %>%
+  tidyr::complete(Randomization.Group, Answer, fill = list(Count = 0)) %>%
+  left_join(group_totals, by = "Randomization.Group") %>%
+  mutate(
+    Percentage = if_else(Answer != "Missing",
+                         round((Count / Group_Total) * 100, 1),
+                         NA_real_)
+  ) %>%
+  select(-Group_Total)
+
+# ============================================
+# 4) Zet in breed formaat
+# ============================================
+symptom_summary_wide <- symptom_group_summary %>%
+  pivot_wider(
+    names_from = Randomization.Group,
+    values_from = c(Count, Percentage),
+    names_glue = "{Randomization.Group}_{.value}"
+  ) %>%
+  mutate(
+    Control_Count = replace_na(Control_Count, 0),
+    Intervention_Count = replace_na(Intervention_Count, 0)
+  )
+
+# ============================================
+# 5) Voeg totaalrij toe
+# ============================================
+total_row <- tibble(
+  Answer = "Total",
+  Control_Count = sum(symptom_summary_wide$Control_Count),
+  Control_Percentage = sum(symptom_summary_wide$Control_Percentage, na.rm = TRUE),
+  Intervention_Count = sum(symptom_summary_wide$Intervention_Count),
+  Intervention_Percentage = sum(symptom_summary_wide$Intervention_Percentage, na.rm = TRUE)
+)
+
+symptom_summary_final <- bind_rows(symptom_summary_wide, total_row)
+
+# ============================================
+# 6) Print output
+# ============================================
+print(symptom_summary_final)
+# View(symptom_summary_final)
+
+```
+
+```{r}
+# ============================================
+# 1) Maak kruistabel zonder 'Missing' of 'Total'
+# ============================================
+symptom_table <- symptom_summary_final %>%
+  filter(!Answer %in% c("Missing", "Total")) %>%
+  select(Answer, Control_Count, Intervention_Count) %>%
+  column_to_rownames("Answer") %>%
+  as.matrix()
+
+# Print de kruistabel
+cat("Kruistabel (zonder 'Missing'):\n")
+print(symptom_table)
+
+```
+
+
+# ##################################################################################################
+
+# question 2
+# How worried are you about getting infected with COVID-19?
+
+# N.B. hangt er natuurlijk ook vanaf wanneer deze vraag is ingevuld; is duidelijk dat de vragenlijst was opgesteld ten tijde van covid.
+
+```{r}
+# ============================================
+# 1) Selecteer data op T1
+# ============================================
+worry_data_all <- summed_data %>%
+  filter(Timepoint == "T1") %>%
+  select(Castor.Participant.ID, covid19.baseline.02)
+
+# ============================================
+# 2) Tellingen per antwoordoptie
+# ============================================
+worry_levels <- c(
+  "Not at all",
+  "Slightly",
+  "Considerably",
+  "Extremely",
+  "Missing"
+)
+
+worry_counts <- tibble(
+  Answer = worry_levels,
+  Count = c(
+    sum(worry_data_all$covid19.baseline.02 == 0, na.rm = TRUE),
+    sum(worry_data_all$covid19.baseline.02 == 1, na.rm = TRUE),
+    sum(worry_data_all$covid19.baseline.02 == 2, na.rm = TRUE),
+    sum(worry_data_all$covid19.baseline.02 == 3, na.rm = TRUE),
+    sum(is.na(worry_data_all$covid19.baseline.02))
+  )
+)
+
+# ============================================
+# 3) Bereken percentage (excl. missing)
+# ============================================
+total_nonmissing <- sum(!is.na(worry_data_all$covid19.baseline.02))
+
+worry_counts <- worry_counts %>%
+  mutate(Percentage = if_else(
+    Answer != "Missing",
+    round((Count / total_nonmissing) * 100, 1),
+    NA_real_
+  ))
+
+# ============================================
+# 4) Voeg totaalrij toe
+# ============================================
+total_row <- tibble(
+  Answer = "Total",
+  Count = sum(worry_counts$Count),
+  Percentage = 100
+)
+
+worry_summary <- bind_rows(worry_counts, total_row)
+
+# ============================================
+# 5) Print output
+# ============================================
+print(worry_summary)
+# View(worry_summary)
+
+```
+
+```{r}
+# ============================================
+# 1) Selecteer data op T1
+# ============================================
+worry_data_group <- summed_data %>%
+  filter(Timepoint == "T1") %>%
+  select(Castor.Participant.ID, Randomization.Group, covid19.baseline.02)
+
+# ============================================
+# 2) Totaal aantal niet-missing per groep (voor percentages)
+# ============================================
+group_totals <- worry_data_group %>%
+  filter(!is.na(covid19.baseline.02)) %>%
+  group_by(Randomization.Group) %>%
+  summarise(Group_Total = n(), .groups = "drop")
+
+# ============================================
+# 3) Tel per antwoordoptie en label
+# ============================================
+worry_summary_group <- worry_data_group %>%
+  mutate(Answer = case_when(
+    covid19.baseline.02 == 0 ~ "Not at all",
+    covid19.baseline.02 == 1 ~ "Slightly",
+    covid19.baseline.02 == 2 ~ "Considerably",
+    covid19.baseline.02 == 3 ~ "Extremely",
+    is.na(covid19.baseline.02) ~ "Missing"
+  )) %>%
+  group_by(Randomization.Group, Answer) %>%
+  summarise(Count = n(), .groups = "drop") %>%
+  tidyr::complete(Randomization.Group, Answer, fill = list(Count = 0)) %>%
+  left_join(group_totals, by = "Randomization.Group") %>%
+  mutate(
+    Percentage = if_else(Answer != "Missing",
+                         round((Count / Group_Total) * 100, 1),
+                         NA_real_)
+  ) %>%
+  select(-Group_Total)
+
+# ============================================
+# 4) Zet in breed formaat
+# ============================================
+worry_summary_wide <- worry_summary_group %>%
+  pivot_wider(
+    names_from = Randomization.Group,
+    values_from = c(Count, Percentage),
+    names_glue = "{Randomization.Group}_{.value}"
+  ) %>%
+  mutate(
+    Control_Count = replace_na(Control_Count, 0),
+    Intervention_Count = replace_na(Intervention_Count, 0)
+  )
+
+# ============================================
+# 5) Voeg totaalrij toe
+# ============================================
+total_row <- tibble(
+  Answer = "Total",
+  Control_Count = sum(worry_summary_wide$Control_Count),
+  Control_Percentage = sum(worry_summary_wide$Control_Percentage, na.rm = TRUE),
+  Intervention_Count = sum(worry_summary_wide$Intervention_Count),
+  Intervention_Percentage = sum(worry_summary_wide$Intervention_Percentage, na.rm = TRUE)
+)
+
+worry_summary_final <- bind_rows(worry_summary_wide, total_row)
+
+# ============================================
+# 6) Print output
+# ============================================
+print(worry_summary_final)
+# View(worry_summary_final)
+
+```
+
+```{r}
+# ============================================
+# 1) Maak kruistabel zonder 'Missing' of 'Total'
+# ============================================
+worry_table <- worry_summary_final %>%
+  filter(!Answer %in% c("Missing", "Total")) %>%
+  select(Answer, Control_Count, Intervention_Count) %>%
+  column_to_rownames("Answer") %>%
+  as.matrix()
+
+# Print kruistabel voor controle
+cat("Kruistabel (zonder 'Missing' en 'Total'):\n")
+print(worry_table)
+
+```
+
+
+
+# ##################################################################################################
+
+# question 3
+# How worried are you about infecting others with COVID-19?
+
+```{r}
+# ============================================
+# 1) Selecteer data op T1
+# ============================================
+worry_others_data_all <- summed_data %>%
+  filter(Timepoint == "T1") %>%
+  select(Castor.Participant.ID, covid19.baseline.03)
+
+# ============================================
+# 2) Tellingen per antwoordoptie
+# ============================================
+worry_others_levels <- c(
+  "Not at all",
+  "Slightly",
+  "Considerably",
+  "Extremely",
+  "Missing"
+)
+
+worry_others_counts <- tibble(
+  Answer = worry_others_levels,
+  Count = c(
+    sum(worry_others_data_all$covid19.baseline.03 == 0, na.rm = TRUE),
+    sum(worry_others_data_all$covid19.baseline.03 == 1, na.rm = TRUE),
+    sum(worry_others_data_all$covid19.baseline.03 == 2, na.rm = TRUE),
+    sum(worry_others_data_all$covid19.baseline.03 == 3, na.rm = TRUE),
+    sum(is.na(worry_others_data_all$covid19.baseline.03))
+  )
+)
+
+# ============================================
+# 3) Bereken percentages (excl. missing)
+# ============================================
+total_nonmissing <- sum(!is.na(worry_others_data_all$covid19.baseline.03))
+
+worry_others_counts <- worry_others_counts %>%
+  mutate(Percentage = if_else(
+    Answer != "Missing",
+    round((Count / total_nonmissing) * 100, 1),
+    NA_real_
+  ))
+
+# ============================================
+# 4) Voeg totaalrij toe
+# ============================================
+total_row <- tibble(
+  Answer = "Total",
+  Count = sum(worry_others_counts$Count),
+  Percentage = 100
+)
+
+worry_others_summary <- bind_rows(worry_others_counts, total_row)
+
+# ============================================
+# 5) Print output
+# ============================================
+print(worry_others_summary)
+# View(worry_others_summary)
+
+```
+
+```{r}
+# ============================================
+# 1) Selecteer data op T1
+# ============================================
+worry_others_data_group <- summed_data %>%
+  filter(Timepoint == "T1") %>%
+  select(Castor.Participant.ID, Randomization.Group, covid19.baseline.03)
+
+# ============================================
+# 2) Bepaal totaal per groep (excl. missing)
+# ============================================
+group_totals <- worry_others_data_group %>%
+  filter(!is.na(covid19.baseline.03)) %>%
+  group_by(Randomization.Group) %>%
+  summarise(Group_Total = n(), .groups = "drop")
+
+# ============================================
+# 3) Maak labels en tel per antwoordcategorie
+# ============================================
+worry_others_summary_group <- worry_others_data_group %>%
+  mutate(Answer = case_when(
+    covid19.baseline.03 == 0 ~ "Not at all",
+    covid19.baseline.03 == 1 ~ "Slightly",
+    covid19.baseline.03 == 2 ~ "Considerably",
+    covid19.baseline.03 == 3 ~ "Extremely",
+    is.na(covid19.baseline.03) ~ "Missing"
+  )) %>%
+  group_by(Randomization.Group, Answer) %>%
+  summarise(Count = n(), .groups = "drop") %>%
+  tidyr::complete(Randomization.Group, Answer, fill = list(Count = 0)) %>%
+  left_join(group_totals, by = "Randomization.Group") %>%
+  mutate(
+    Percentage = if_else(Answer != "Missing",
+                         round((Count / Group_Total) * 100, 1),
+                         NA_real_)
+  ) %>%
+  select(-Group_Total)
+
+# ============================================
+# 4) Zet naar breed formaat
+# ============================================
+worry_others_summary_wide <- worry_others_summary_group %>%
+  pivot_wider(
+    names_from = Randomization.Group,
+    values_from = c(Count, Percentage),
+    names_glue = "{Randomization.Group}_{.value}"
+  ) %>%
+  mutate(
+    Control_Count = replace_na(Control_Count, 0),
+    Intervention_Count = replace_na(Intervention_Count, 0)
+  )
+
+# ============================================
+# 5) Voeg totaalrij toe
+# ============================================
+total_row <- tibble(
+  Answer = "Total",
+  Control_Count = sum(worry_others_summary_wide$Control_Count),
+  Control_Percentage = sum(worry_others_summary_wide$Control_Percentage, na.rm = TRUE),
+  Intervention_Count = sum(worry_others_summary_wide$Intervention_Count),
+  Intervention_Percentage = sum(worry_others_summary_wide$Intervention_Percentage, na.rm = TRUE)
+)
+
+worry_others_summary_final <- bind_rows(worry_others_summary_wide, total_row)
+
+# ============================================
+# 6) Print output
+# ============================================
+print(worry_others_summary_final)
+# View(worry_others_summary_final)
+
+```
+
+```{r}
+# ============================================
+# 1) Maak kruistabel zonder 'Missing' of 'Total'
+# ============================================
+worry_others_table <- worry_others_summary_final %>%
+  filter(!Answer %in% c("Missing", "Total")) %>%
+  select(Answer, Control_Count, Intervention_Count) %>%
+  column_to_rownames("Answer") %>%
+  as.matrix()
+
+# Print kruistabel voor controle
+cat("Kruistabel (zonder 'Missing' en 'Total'):\n")
+print(worry_others_table)
+
+```
+
+
+# ##################################################################################################
+
+# question 4
+# Have you adhered to the regulations that were imposed by the authorities to restrict the spreading of COVID-19?
+
+```{r}
+# ============================================
+# 1) Selecteer data op T1
+# ============================================
+adherence_data_all <- summed_data %>%
+  filter(Timepoint == "T1") %>%
+  select(Castor.Participant.ID, covid19.baseline.04.b)
+
+# ============================================
+# 2) Tellingen per antwoordoptie
+# ============================================
+adherence_levels <- c(
+  "Not at all",
+  "Most of the time",
+  "All of the time",
+  "Missing"
+)
+
+adherence_counts <- tibble(
+  Answer = adherence_levels,
+  Count = c(
+    sum(adherence_data_all$covid19.baseline.04.b == 0, na.rm = TRUE),
+    sum(adherence_data_all$covid19.baseline.04.b == 1, na.rm = TRUE),
+    sum(adherence_data_all$covid19.baseline.04.b == 2, na.rm = TRUE),
+    sum(is.na(adherence_data_all$covid19.baseline.04.b))
+  )
+)
+
+# ============================================
+# 3) Bereken percentages (excl. missing)
+# ============================================
+total_nonmissing <- sum(!is.na(adherence_data_all$covid19.baseline.04.b))
+
+adherence_counts <- adherence_counts %>%
+  mutate(Percentage = if_else(
+    Answer != "Missing",
+    round((Count / total_nonmissing) * 100, 1),
+    NA_real_
+  ))
+
+# ============================================
+# 4) Voeg totaalrij toe
+# ============================================
+total_row <- tibble(
+  Answer = "Total",
+  Count = sum(adherence_counts$Count),
+  Percentage = 100
+)
+
+adherence_summary <- bind_rows(adherence_counts, total_row)
+
+# ============================================
+# 5) Print output
+# ============================================
+print(adherence_summary)
+# View(adherence_summary)
+
+```
+
+```{r}
+# ============================================
+# 1) Selecteer data op T1
+# ============================================
+adherence_data_group <- summed_data %>%
+  filter(Timepoint == "T1") %>%
+  select(Castor.Participant.ID, Randomization.Group, covid19.baseline.04.b)
+
+# ============================================
+# 2) Bepaal totaal per groep (excl. missing)
+# ============================================
+group_totals <- adherence_data_group %>%
+  filter(!is.na(covid19.baseline.04.b)) %>%
+  group_by(Randomization.Group) %>%
+  summarise(Group_Total = n(), .groups = "drop")
+
+# ============================================
+# 3) Herlabel antwoorden en tel
+# ============================================
+adherence_summary_group <- adherence_data_group %>%
+  mutate(Answer = case_when(
+    covid19.baseline.04.b == 0 ~ "Not at all",
+    covid19.baseline.04.b == 1 ~ "Most of the time",
+    covid19.baseline.04.b == 2 ~ "All of the time",
+    is.na(covid19.baseline.04.b) ~ "Missing"
+  )) %>%
+  group_by(Randomization.Group, Answer) %>%
+  summarise(Count = n(), .groups = "drop") %>%
+  tidyr::complete(Randomization.Group, Answer, fill = list(Count = 0)) %>%
+  left_join(group_totals, by = "Randomization.Group") %>%
+  mutate(
+    Percentage = if_else(Answer != "Missing",
+                         round((Count / Group_Total) * 100, 1),
+                         NA_real_)
+  ) %>%
+  select(-Group_Total)
+
+# ============================================
+# 4) Zet naar breed formaat
+# ============================================
+adherence_summary_wide <- adherence_summary_group %>%
+  pivot_wider(
+    names_from = Randomization.Group,
+    values_from = c(Count, Percentage),
+    names_glue = "{Randomization.Group}_{.value}"
+  ) %>%
+  mutate(
+    Control_Count = replace_na(Control_Count, 0),
+    Intervention_Count = replace_na(Intervention_Count, 0)
+  )
+
+# ============================================
+# 5) Voeg totaalrij toe
+# ============================================
+total_row <- tibble(
+  Answer = "Total",
+  Control_Count = sum(adherence_summary_wide$Control_Count),
+  Control_Percentage = sum(adherence_summary_wide$Control_Percentage, na.rm = TRUE),
+  Intervention_Count = sum(adherence_summary_wide$Intervention_Count),
+  Intervention_Percentage = sum(adherence_summary_wide$Intervention_Percentage, na.rm = TRUE)
+)
+
+adherence_summary_final <- bind_rows(adherence_summary_wide, total_row)
+
+# ============================================
+# 6) Print output
+# ============================================
+print(adherence_summary_final)
+# View(adherence_summary_final)
+
+```
+
+
+# ##################################################################################################
+
+# question 5
+# Have you been vaccinated against COVID-19?
+
+```{r}
+# ============================================
+# 1) Selecteer data op T1
+# ============================================
+vaccine_data_all <- summed_data %>%
+  filter(Timepoint == "T1") %>%
+  select(Castor.Participant.ID, covid19.baseline.05)
+
+# ============================================
+# 2) Tellingen per antwoordoptie
+# ============================================
+vaccine_levels <- c("No", "Yes", "Missing")
+
+vaccine_counts <- tibble(
+  Answer = vaccine_levels,
+  Count = c(
+    sum(vaccine_data_all$covid19.baseline.05 == 0, na.rm = TRUE),
+    sum(vaccine_data_all$covid19.baseline.05 == 1, na.rm = TRUE),
+    sum(is.na(vaccine_data_all$covid19.baseline.05))
+  )
+)
+
+# ============================================
+# 3) Bereken percentages (excl. missing)
+# ============================================
+total_nonmissing <- sum(!is.na(vaccine_data_all$covid19.baseline.05))
+
+vaccine_counts <- vaccine_counts %>%
+  mutate(Percentage = if_else(
+    Answer != "Missing",
+    round((Count / total_nonmissing) * 100, 1),
+    NA_real_
+  ))
+
+# ============================================
+# 4) Voeg totaalrij toe
+# ============================================
+total_row <- tibble(
+  Answer = "Total",
+  Count = sum(vaccine_counts$Count),
+  Percentage = 100
+)
+
+vaccine_summary <- bind_rows(vaccine_counts, total_row)
+
+# ============================================
+# 5) Print output
+# ============================================
+print(vaccine_summary)
+# View(vaccine_summary)
+
+```
+
+```{r}
+# ============================================
+# 1) Selecteer data op T1
+# ============================================
+vaccine_data_group <- summed_data %>%
+  filter(Timepoint == "T1") %>%
+  select(Castor.Participant.ID, Randomization.Group, covid19.baseline.05)
+
+# ============================================
+# 2) Totaal per groep (zonder missings)
+# ============================================
+group_totals <- vaccine_data_group %>%
+  filter(!is.na(covid19.baseline.05)) %>%
+  group_by(Randomization.Group) %>%
+  summarise(Group_Total = n(), .groups = "drop")
+
+# ============================================
+# 3) Tellingen per antwoordoptie en groep
+# ============================================
+vaccine_summary_group <- vaccine_data_group %>%
+  mutate(Answer = case_when(
+    covid19.baseline.05 == 0 ~ "No",
+    covid19.baseline.05 == 1 ~ "Yes",
+    is.na(covid19.baseline.05) ~ "Missing"
+  )) %>%
+  group_by(Randomization.Group, Answer) %>%
+  summarise(Count = n(), .groups = "drop") %>%
+  tidyr::complete(Randomization.Group, Answer, fill = list(Count = 0)) %>%
+  left_join(group_totals, by = "Randomization.Group") %>%
+  mutate(
+    Percentage = if_else(Answer != "Missing",
+                         round((Count / Group_Total) * 100, 1),
+                         NA_real_)
+  ) %>%
+  select(-Group_Total)
+
+# ============================================
+# 4) Zet naar breed formaat
+# ============================================
+vaccine_summary_wide <- vaccine_summary_group %>%
+  pivot_wider(
+    names_from = Randomization.Group,
+    values_from = c(Count, Percentage),
+    names_glue = "{Randomization.Group}_{.value}"
+  ) %>%
+  mutate(
+    Control_Count = replace_na(Control_Count, 0),
+    Intervention_Count = replace_na(Intervention_Count, 0)
+  )
+
+# ============================================
+# 5) Voeg totaalrij toe
+# ============================================
+total_row <- tibble(
+  Answer = "Total",
+  Control_Count = sum(vaccine_summary_wide$Control_Count),
+  Control_Percentage = sum(vaccine_summary_wide$Control_Percentage, na.rm = TRUE),
+  Intervention_Count = sum(vaccine_summary_wide$Intervention_Count),
+  Intervention_Percentage = sum(vaccine_summary_wide$Intervention_Percentage, na.rm = TRUE)
+)
+
+vaccine_summary_final <- bind_rows(vaccine_summary_wide, total_row)
+
+# ============================================
+# 6) Print output
+# ============================================
+print(vaccine_summary_final)
+# View(vaccine_summary_final)
+
+```
+
+
+# =================================================
+
+# question 5.1
+# if 'No': Would you like to be vaccinated against COVID-19?
+
+```{r}
+# ============================================
+# 1) Filter deelnemers die niet gevaccineerd zijn
+# ============================================
+willing_data_all <- summed_data %>%
+  filter(Timepoint == "T1", covid19.baseline.05 == 0) %>%
+  select(Castor.Participant.ID, covid19.baseline.05.1)
+
+# ============================================
+# 2) Tellingen per antwoordoptie
+# ============================================
+willing_levels <- c("No", "Yes", "Missing")
+
+willing_counts <- tibble(
+  Answer = willing_levels,
+  Count = c(
+    sum(willing_data_all$covid19.baseline.05.1 == 0, na.rm = TRUE),
+    sum(willing_data_all$covid19.baseline.05.1 == 1, na.rm = TRUE),
+    sum(is.na(willing_data_all$covid19.baseline.05.1))
+  )
+)
+
+# ============================================
+# 3) Percentages (excl. missing)
+# ============================================
+total_nonmissing <- sum(!is.na(willing_data_all$covid19.baseline.05.1))
+
+willing_counts <- willing_counts %>%
+  mutate(Percentage = if_else(
+    Answer != "Missing",
+    round((Count / total_nonmissing) * 100, 1),
+    NA_real_
+  ))
+
+# ============================================
+# 4) Voeg totaalrij toe
+# ============================================
+total_row <- tibble(
+  Answer = "Total",
+  Count = sum(willing_counts$Count),
+  Percentage = 100
+)
+
+willing_summary <- bind_rows(willing_counts, total_row)
+
+# ============================================
+# 5) Print output
+# ============================================
+print(willing_summary)
+# View(willing_summary)
+
+```
+
+```{r}
+# ============================================
+# 1) Filter op T1 en alleen ongevaccineerden
+# ============================================
+willing_data_group <- summed_data %>%
+  filter(Timepoint == "T1", covid19.baseline.05 == 0) %>%
+  select(Castor.Participant.ID, Randomization.Group, covid19.baseline.05.1)
+
+# ============================================
+# 2) Totaal per groep (zonder missings)
+# ============================================
+group_totals <- willing_data_group %>%
+  filter(!is.na(covid19.baseline.05.1)) %>%
+  group_by(Randomization.Group) %>%
+  summarise(Group_Total = n(), .groups = "drop")
+
+# ============================================
+# 3) Tellingen per groep en antwoordoptie
+# ============================================
+willing_summary_group <- willing_data_group %>%
+  mutate(Answer = case_when(
+    covid19.baseline.05.1 == 0 ~ "No",
+    covid19.baseline.05.1 == 1 ~ "Yes",
+    is.na(covid19.baseline.05.1) ~ "Missing"
+  )) %>%
+  group_by(Randomization.Group, Answer) %>%
+  summarise(Count = n(), .groups = "drop") %>%
+  tidyr::complete(Randomization.Group, Answer, fill = list(Count = 0)) %>%
+  left_join(group_totals, by = "Randomization.Group") %>%
+  mutate(
+    Percentage = if_else(Answer != "Missing",
+                         round((Count / Group_Total) * 100, 1),
+                         NA_real_)
+  ) %>%
+  select(-Group_Total)
+
+# ============================================
+# 4) Breed maken
+# ============================================
+willing_summary_wide <- willing_summary_group %>%
+  pivot_wider(
+    names_from = Randomization.Group,
+    values_from = c(Count, Percentage),
+    names_glue = "{Randomization.Group}_{.value}"
+  ) %>%
+  mutate(
+    Control_Count = replace_na(Control_Count, 0),
+    Intervention_Count = replace_na(Intervention_Count, 0)
+  )
+
+# ============================================
+# 5) Totaalrij toevoegen
+# ============================================
+total_row <- tibble(
+  Answer = "Total",
+  Control_Count = sum(willing_summary_wide$Control_Count),
+  Control_Percentage = sum(willing_summary_wide$Control_Percentage, na.rm = TRUE),
+  Intervention_Count = sum(willing_summary_wide$Intervention_Count),
+  Intervention_Percentage = sum(willing_summary_wide$Intervention_Percentage, na.rm = TRUE)
+)
+
+willing_summary_final <- bind_rows(willing_summary_wide, total_row)
+
+# ============================================
+# 6) Print output
+# ============================================
+print(willing_summary_final)
+# View(willing_summary_final)
+
+```
+
+
+
+# ##################################################################################################
+
+# question 6
+# I have been in quarantine/isolation for (suspected) COVID-19 for myself or a family member or someone I live with
+
+```{r}
+# ============================================
+# 1) Selecteer T1 data
+# ============================================
+quarantine_data <- summed_data %>%
+  filter(Timepoint == "T1") %>%
+  select(Castor.Participant.ID, covid19.baseline.06)
+
+# ============================================
+# 2) Tellingen per antwoordoptie
+# ============================================
+quarantine_summary <- quarantine_data %>%
+  mutate(Answer = case_when(
+    covid19.baseline.06 == 0 ~ "No",
+    covid19.baseline.06 == 1 ~ "Yes",
+    is.na(covid19.baseline.06) ~ "Missing"
+  )) %>%
+  count(Answer, name = "Count") %>%
+  mutate(
+    Percentage = if_else(Answer != "Missing",
+                         round((Count / sum(Count[Answer != "Missing"])) * 100, 1),
+                         NA_real_)
+  )
+
+# ============================================
+# 3) Totaalrij toevoegen
+# ============================================
+total_row <- tibble(
+  Answer = "Total",
+  Count = sum(quarantine_summary$Count, na.rm = TRUE),
+  Percentage = 100
+)
+
+quarantine_summary_final <- bind_rows(quarantine_summary, total_row)
+
+# ============================================
+# 4) Print output
+# ============================================
+print(quarantine_summary_final)
+# View(quarantine_summary_final)
+
+```
+
+```{r}
+# ============================================
+# 1) Selecteer T1 data
+# ============================================
+quarantine_data_group <- summed_data %>%
+  filter(Timepoint == "T1") %>%
+  select(Castor.Participant.ID, Randomization.Group, covid19.baseline.06)
+
+# ============================================
+# 2) Groeptotalen zonder missings
+# ============================================
+group_totals <- quarantine_data_group %>%
+  filter(!is.na(covid19.baseline.06)) %>%
+  group_by(Randomization.Group) %>%
+  summarise(Group_Total = n(), .groups = "drop")
+
+# ============================================
+# 3) Tellen per antwoord en groep
+# ============================================
+quarantine_summary_group <- quarantine_data_group %>%
+  mutate(Answer = case_when(
+    covid19.baseline.06 == 0 ~ "No",
+    covid19.baseline.06 == 1 ~ "Yes",
+    is.na(covid19.baseline.06) ~ "Missing"
+  )) %>%
+  count(Randomization.Group, Answer, name = "Count") %>%
+  tidyr::complete(Randomization.Group, Answer, fill = list(Count = 0)) %>%
+  left_join(group_totals, by = "Randomization.Group") %>%
+  mutate(
+    Percentage = if_else(Answer != "Missing",
+                         round((Count / Group_Total) * 100, 1),
+                         NA_real_)
+  ) %>%
+  select(-Group_Total)
+
+# ============================================
+# 4) Breed maken
+# ============================================
+quarantine_summary_wide <- quarantine_summary_group %>%
+  pivot_wider(
+    names_from = Randomization.Group,
+    values_from = c(Count, Percentage),
+    names_glue = "{Randomization.Group}_{.value}"
+  ) %>%
+  mutate(
+    Control_Count = replace_na(Control_Count, 0),
+    Intervention_Count = replace_na(Intervention_Count, 0)
+  )
+
+# ============================================
+# 5) Totaalrij toevoegen
+# ============================================
+total_row <- tibble(
+  Answer = "Total",
+  Control_Count = sum(quarantine_summary_wide$Control_Count),
+  Control_Percentage = sum(quarantine_summary_wide$Control_Percentage, na.rm = TRUE),
+  Intervention_Count = sum(quarantine_summary_wide$Intervention_Count),
+  Intervention_Percentage = sum(quarantine_summary_wide$Intervention_Percentage, na.rm = TRUE)
+)
+
+quarantine_summary_final <- bind_rows(quarantine_summary_wide, total_row)
+
+# ============================================
+# 6) Print output
+# ============================================
+print(quarantine_summary_final)
+# View(quarantine_summary_final)
+
+```
+
+
+# ##################################################################################################
+
+# question 7
+# One or several persons close to me (family member or friend) or someone I live with  have been infected by COVID-19 with mild-moderate symptoms (not requiring hospitalization).
+
+```{r}
+# ============================================
+# 1) Selecteer T1 data
+# ============================================
+close_contact_mild_data <- summed_data %>%
+  filter(Timepoint == "T1") %>%
+  select(Castor.Participant.ID, covid19.baseline.07)
+
+# ============================================
+# 2) Tellingen per antwoordoptie
+# ============================================
+close_contact_mild_summary <- close_contact_mild_data %>%
+  mutate(Answer = case_when(
+    covid19.baseline.07 == 0 ~ "No",
+    covid19.baseline.07 == 1 ~ "Yes",
+    is.na(covid19.baseline.07) ~ "Missing"
+  )) %>%
+  count(Answer, name = "Count") %>%
+  mutate(
+    Percentage = if_else(Answer != "Missing",
+                         round((Count / sum(Count[Answer != "Missing"])) * 100, 1),
+                         NA_real_)
+  )
+
+# ============================================
+# 3) Totaalrij toevoegen
+# ============================================
+total_row <- tibble(
+  Answer = "Total",
+  Count = sum(close_contact_mild_summary$Count, na.rm = TRUE),
+  Percentage = 100
+)
+
+close_contact_mild_summary_final <- bind_rows(close_contact_mild_summary, total_row)
+
+# ============================================
+# 4) Print output
+# ============================================
+print(close_contact_mild_summary_final)
+# View(close_contact_mild_summary_final)
+
+```
+
+```{r}
+# ============================================
+# 1) Selecteer T1 data
+# ============================================
+close_contact_mild_group <- summed_data %>%
+  filter(Timepoint == "T1") %>%
+  select(Castor.Participant.ID, Randomization.Group, covid19.baseline.07)
+
+# ============================================
+# 2) Groeptotalen (zonder missings)
+# ============================================
+group_totals <- close_contact_mild_group %>%
+  filter(!is.na(covid19.baseline.07)) %>%
+  group_by(Randomization.Group) %>%
+  summarise(Group_Total = n(), .groups = "drop")
+
+# ============================================
+# 3) Tellingen per antwoordoptie en groep
+# ============================================
+close_contact_mild_summary_group <- close_contact_mild_group %>%
+  mutate(Answer = case_when(
+    covid19.baseline.07 == 0 ~ "No",
+    covid19.baseline.07 == 1 ~ "Yes",
+    is.na(covid19.baseline.07) ~ "Missing"
+  )) %>%
+  count(Randomization.Group, Answer, name = "Count") %>%
+  tidyr::complete(Randomization.Group, Answer, fill = list(Count = 0)) %>%
+  left_join(group_totals, by = "Randomization.Group") %>%
+  mutate(
+    Percentage = if_else(Answer != "Missing",
+                         round((Count / Group_Total) * 100, 1),
+                         NA_real_)
+  ) %>%
+  select(-Group_Total)
+
+# ============================================
+# 4) Breed maken
+# ============================================
+close_contact_mild_summary_wide <- close_contact_mild_summary_group %>%
+  pivot_wider(
+    names_from = Randomization.Group,
+    values_from = c(Count, Percentage),
+    names_glue = "{Randomization.Group}_{.value}"
+  ) %>%
+  mutate(
+    Control_Count = replace_na(Control_Count, 0),
+    Intervention_Count = replace_na(Intervention_Count, 0)
+  )
+
+# ============================================
+# 5) Totaalrij toevoegen
+# ============================================
+total_row <- tibble(
+  Answer = "Total",
+  Control_Count = sum(close_contact_mild_summary_wide$Control_Count),
+  Control_Percentage = sum(close_contact_mild_summary_wide$Control_Percentage, na.rm = TRUE),
+  Intervention_Count = sum(close_contact_mild_summary_wide$Intervention_Count),
+  Intervention_Percentage = sum(close_contact_mild_summary_wide$Intervention_Percentage, na.rm = TRUE)
+)
+
+close_contact_mild_summary_final <- bind_rows(close_contact_mild_summary_wide, total_row)
+
+# ============================================
+# 6) Print output
+# ============================================
+print(close_contact_mild_summary_final)
+# View(close_contact_mild_summary_final)
+
+```
+
+
+# ##################################################################################################
+
+# question 8
+# One or several persons close to me (family member or friend) or someone I live  with have been infected by COVID-19 with severe symptoms (requiring hospitalization).
+
+```{r}
+# ============================================
+# 1) Selecteer T1 data
+# ============================================
+close_contact_severe_data <- summed_data %>%
+  filter(Timepoint == "T1") %>%
+  select(Castor.Participant.ID, covid19.baseline.08)
+
+# ============================================
+# 2) Tellingen per antwoordoptie
+# ============================================
+close_contact_severe_summary <- close_contact_severe_data %>%
+  mutate(Answer = case_when(
+    covid19.baseline.08 == 0 ~ "No",
+    covid19.baseline.08 == 1 ~ "Yes",
+    is.na(covid19.baseline.08) ~ "Missing"
+  )) %>%
+  count(Answer, name = "Count") %>%
+  mutate(
+    Percentage = if_else(Answer != "Missing",
+                         round((Count / sum(Count[Answer != "Missing"])) * 100, 1),
+                         NA_real_)
+  )
+
+# ============================================
+# 3) Voeg totaalrij toe
+# ============================================
+total_row <- tibble(
+  Answer = "Total",
+  Count = sum(close_contact_severe_summary$Count),
+  Percentage = 100
+)
+
+close_contact_severe_summary_final <- bind_rows(close_contact_severe_summary, total_row)
+
+# ============================================
+# 4) Print output
+# ============================================
+print(close_contact_severe_summary_final)
+# View(close_contact_severe_summary_final)
+
+```
+
+```{r}
+# ============================================
+# 1) Selecteer T1 data
+# ============================================
+close_contact_severe_group <- summed_data %>%
+  filter(Timepoint == "T1") %>%
+  select(Castor.Participant.ID, Randomization.Group, covid19.baseline.08)
+
+# ============================================
+# 2) Groeptotalen (zonder missings)
+# ============================================
+group_totals <- close_contact_severe_group %>%
+  filter(!is.na(covid19.baseline.08)) %>%
+  group_by(Randomization.Group) %>%
+  summarise(Group_Total = n(), .groups = "drop")
+
+# ============================================
+# 3) Tellingen per antwoordoptie en groep
+# ============================================
+close_contact_severe_summary_group <- close_contact_severe_group %>%
+  mutate(Answer = case_when(
+    covid19.baseline.08 == 0 ~ "No",
+    covid19.baseline.08 == 1 ~ "Yes",
+    is.na(covid19.baseline.08) ~ "Missing"
+  )) %>%
+  count(Randomization.Group, Answer, name = "Count") %>%
+  tidyr::complete(Randomization.Group, Answer, fill = list(Count = 0)) %>%
+  left_join(group_totals, by = "Randomization.Group") %>%
+  mutate(
+    Percentage = if_else(Answer != "Missing",
+                         round((Count / Group_Total) * 100, 1),
+                         NA_real_)
+  ) %>%
+  select(-Group_Total)
+
+# ============================================
+# 4) Breed maken
+# ============================================
+close_contact_severe_summary_wide <- close_contact_severe_summary_group %>%
+  pivot_wider(
+    names_from = Randomization.Group,
+    values_from = c(Count, Percentage),
+    names_glue = "{Randomization.Group}_{.value}"
+  ) %>%
+  mutate(
+    Control_Count = replace_na(Control_Count, 0),
+    Intervention_Count = replace_na(Intervention_Count, 0)
+  )
+
+# ============================================
+# 5) Voeg totaalrij toe
+# ============================================
+total_row <- tibble(
+  Answer = "Total",
+  Control_Count = sum(close_contact_severe_summary_wide$Control_Count),
+  Control_Percentage = sum(close_contact_severe_summary_wide$Control_Percentage, na.rm = TRUE),
+  Intervention_Count = sum(close_contact_severe_summary_wide$Intervention_Count),
+  Intervention_Percentage = sum(close_contact_severe_summary_wide$Intervention_Percentage, na.rm = TRUE)
+)
+
+close_contact_severe_summary_final <- bind_rows(close_contact_severe_summary_wide, total_row)
+
+# ============================================
+# 6) Print output
+# ============================================
+print(close_contact_severe_summary_final)
+# View(close_contact_severe_summary_final)
+
+```
+
+
+# ##################################################################################################
+
+# question 9
+# One or several persons close to me (family member or friend) or someone I live with passed away due to COVID-19
+
+```{r}
+# ============================================
+# 1) Selecteer T1 data
+# ============================================
+loss_due_covid_data <- summed_data %>%
+  filter(Timepoint == "T1") %>%
+  select(Castor.Participant.ID, covid19.baseline.09)
+
+# ============================================
+# 2) Tellingen per antwoordoptie
+# ============================================
+loss_due_covid_summary <- loss_due_covid_data %>%
+  mutate(Answer = case_when(
+    covid19.baseline.09 == 0 ~ "No",
+    covid19.baseline.09 == 1 ~ "Yes",
+    is.na(covid19.baseline.09) ~ "Missing"
+  )) %>%
+  count(Answer, name = "Count") %>%
+  mutate(
+    Percentage = if_else(Answer != "Missing",
+                         round((Count / sum(Count[Answer != "Missing"])) * 100, 1),
+                         NA_real_)
+  )
+
+# ============================================
+# 3) Voeg totaalrij toe
+# ============================================
+total_row <- tibble(
+  Answer = "Total",
+  Count = sum(loss_due_covid_summary$Count),
+  Percentage = 100
+)
+
+loss_due_covid_summary_final <- bind_rows(loss_due_covid_summary, total_row)
+
+# ============================================
+# 4) Print output
+# ============================================
+print(loss_due_covid_summary_final)
+# View(loss_due_covid_summary_final)
+
+```
+
+```{r}
+# ============================================
+# 1) Selecteer T1 data
+# ============================================
+loss_due_covid_group <- summed_data %>%
+  filter(Timepoint == "T1") %>%
+  select(Castor.Participant.ID, Randomization.Group, covid19.baseline.09)
+
+# ============================================
+# 2) Groeptotalen (zonder missings)
+# ============================================
+group_totals <- loss_due_covid_group %>%
+  filter(!is.na(covid19.baseline.09)) %>%
+  group_by(Randomization.Group) %>%
+  summarise(Group_Total = n(), .groups = "drop")
+
+# ============================================
+# 3) Tellingen per antwoordoptie en groep
+# ============================================
+loss_due_covid_summary_group <- loss_due_covid_group %>%
+  mutate(Answer = case_when(
+    covid19.baseline.09 == 0 ~ "No",
+    covid19.baseline.09 == 1 ~ "Yes",
+    is.na(covid19.baseline.09) ~ "Missing"
+  )) %>%
+  count(Randomization.Group, Answer, name = "Count") %>%
+  tidyr::complete(Randomization.Group, Answer, fill = list(Count = 0)) %>%
+  left_join(group_totals, by = "Randomization.Group") %>%
+  mutate(
+    Percentage = if_else(Answer != "Missing",
+                         round((Count / Group_Total) * 100, 1),
+                         NA_real_)
+  ) %>%
+  select(-Group_Total)
+
+# ============================================
+# 4) Breed maken
+# ============================================
+loss_due_covid_summary_wide <- loss_due_covid_summary_group %>%
+  pivot_wider(
+    names_from = Randomization.Group,
+    values_from = c(Count, Percentage),
+    names_glue = "{Randomization.Group}_{.value}"
+  ) %>%
+  mutate(
+    Control_Count = replace_na(Control_Count, 0),
+    Intervention_Count = replace_na(Intervention_Count, 0)
+  )
+
+# ============================================
+# 5) Voeg totaalrij toe
+# ============================================
+total_row <- tibble(
+  Answer = "Total",
+  Control_Count = sum(loss_due_covid_summary_wide$Control_Count),
+  Control_Percentage = sum(loss_due_covid_summary_wide$Control_Percentage, na.rm = TRUE),
+  Intervention_Count = sum(loss_due_covid_summary_wide$Intervention_Count),
+  Intervention_Percentage = sum(loss_due_covid_summary_wide$Intervention_Percentage, na.rm = TRUE)
+)
+
+loss_due_covid_summary_final <- bind_rows(loss_due_covid_summary_wide, total_row)
+
+# ============================================
+# 6) Print output
+# ============================================
+print(loss_due_covid_summary_final)
+# View(loss_due_covid_summary_final)
+
+```
+
+
+
+# ##################################################################################################
+
+# question 10
+# I have received financial support by the government related to the COVID-19 measures?
+
+```{r}
+# ============================================
+# 1) Selecteer T1 data
+# ============================================
+financial_support_data <- summed_data %>%
+  filter(Timepoint == "T1") %>%
+  select(Castor.Participant.ID, covid19.baseline.10)
+
+# ============================================
+# 2) Tellingen per antwoordoptie
+# ============================================
+financial_support_summary <- financial_support_data %>%
+  mutate(Answer = case_when(
+    covid19.baseline.10 == 0 ~ "No",
+    covid19.baseline.10 == 1 ~ "Yes",
+    is.na(covid19.baseline.10) ~ "Missing"
+  )) %>%
+  count(Answer, name = "Count") %>%
+  mutate(
+    Percentage = if_else(Answer != "Missing",
+                         round((Count / sum(Count[Answer != "Missing"])) * 100, 1),
+                         NA_real_)
+  )
+
+# ============================================
+# 3) Voeg totaalrij toe
+# ============================================
+total_row <- tibble(
+  Answer = "Total",
+  Count = sum(financial_support_summary$Count),
+  Percentage = 100
+)
+
+financial_support_summary_final <- bind_rows(financial_support_summary, total_row)
+
+# ============================================
+# 4) Print output
+# ============================================
+print(financial_support_summary_final)
+# View(financial_support_summary_final)
+
+```
+
+```{r}
+# ============================================
+# 1) Selecteer T1 data
+# ============================================
+financial_support_group <- summed_data %>%
+  filter(Timepoint == "T1") %>%
+  select(Castor.Participant.ID, Randomization.Group, covid19.baseline.10)
+
+# ============================================
+# 2) Groeptotalen (zonder missings)
+# ============================================
+group_totals <- financial_support_group %>%
+  filter(!is.na(covid19.baseline.10)) %>%
+  group_by(Randomization.Group) %>%
+  summarise(Group_Total = n(), .groups = "drop")
+
+# ============================================
+# 3) Tellingen per antwoordoptie en groep
+# ============================================
+financial_support_summary_group <- financial_support_group %>%
+  mutate(Answer = case_when(
+    covid19.baseline.10 == 0 ~ "No",
+    covid19.baseline.10 == 1 ~ "Yes",
+    is.na(covid19.baseline.10) ~ "Missing"
+  )) %>%
+  count(Randomization.Group, Answer, name = "Count") %>%
+  tidyr::complete(Randomization.Group, Answer, fill = list(Count = 0)) %>%
+  left_join(group_totals, by = "Randomization.Group") %>%
+  mutate(
+    Percentage = if_else(Answer != "Missing",
+                         round((Count / Group_Total) * 100, 1),
+                         NA_real_)
+  ) %>%
+  select(-Group_Total)
+
+# ============================================
+# 4) Breed maken
+# ============================================
+financial_support_summary_wide <- financial_support_summary_group %>%
+  pivot_wider(
+    names_from = Randomization.Group,
+    values_from = c(Count, Percentage),
+    names_glue = "{Randomization.Group}_{.value}"
+  ) %>%
+  mutate(
+    Control_Count = replace_na(Control_Count, 0),
+    Intervention_Count = replace_na(Intervention_Count, 0)
+  )
+
+# ============================================
+# 5) Voeg totaalrij toe
+# ============================================
+total_row <- tibble(
+  Answer = "Total",
+  Control_Count = sum(financial_support_summary_wide$Control_Count),
+  Control_Percentage = sum(financial_support_summary_wide$Control_Percentage, na.rm = TRUE),
+  Intervention_Count = sum(financial_support_summary_wide$Intervention_Count),
+  Intervention_Percentage = sum(financial_support_summary_wide$Intervention_Percentage, na.rm = TRUE)
+)
+
+financial_support_summary_final <- bind_rows(financial_support_summary_wide, total_row)
+
+# ============================================
+# 6) Print output
+# ============================================
+print(financial_support_summary_final)
+# View(financial_support_summary_final)
+
+```
+
+
+
+# ##################################################################################################
+
+# question 11
+# I have lost income due to COVID-19
+
+```{r}
+# ============================================
+# 1) Selecteer data op T1
+# ============================================
+income_loss_data <- summed_data %>%
+  filter(Timepoint == "T1") %>%
+  select(Castor.Participant.ID, covid19.baseline.11)
+
+# ============================================
+# 2) Samenvatting voor hele groep
+# ============================================
+income_loss_summary <- income_loss_data %>%
+  mutate(Answer = case_when(
+    covid19.baseline.11 == 0 ~ "No",
+    covid19.baseline.11 == 1 ~ "Yes",
+    covid19.baseline.11 == 2 ~ "Don't know",
+    is.na(covid19.baseline.11) ~ "Missing"
+  )) %>%
+  count(Answer, name = "Count") %>%
+  mutate(
+    Percentage = if_else(Answer != "Missing",
+                         round((Count / sum(Count[Answer != "Missing"])) * 100, 1),
+                         NA_real_)
+  )
+
+# ============================================
+# 3) Voeg totaalrij toe
+# ============================================
+total_row <- tibble(
+  Answer = "Total",
+  Count = sum(income_loss_summary$Count),
+  Percentage = 100
+)
+
+income_loss_summary_final <- bind_rows(income_loss_summary, total_row)
+
+# ============================================
+# 4) Print de output
+# ============================================
+print(income_loss_summary_final)
+# View(income_loss_summary_final)
+
+```
+
+```{r}
+# ============================================
+# 1) Selecteer data op T1
+# ============================================
+income_loss_group <- summed_data %>%
+  filter(Timepoint == "T1") %>%
+  select(Castor.Participant.ID, Randomization.Group, covid19.baseline.11)
+
+# ============================================
+# 2) Groeptotalen (zonder missings)
+# ============================================
+group_totals <- income_loss_group %>%
+  filter(!is.na(covid19.baseline.11)) %>%
+  group_by(Randomization.Group) %>%
+  summarise(Group_Total = n(), .groups = "drop")
+
+# ============================================
+# 3) Samenvatting per antwoordoptie en groep
+# ============================================
+income_loss_summary_group <- income_loss_group %>%
+  mutate(Answer = case_when(
+    covid19.baseline.11 == 0 ~ "No",
+    covid19.baseline.11 == 1 ~ "Yes",
+    covid19.baseline.11 == 2 ~ "Don't know",
+    is.na(covid19.baseline.11) ~ "Missing"
+  )) %>%
+  count(Randomization.Group, Answer, name = "Count") %>%
+  tidyr::complete(Randomization.Group, Answer, fill = list(Count = 0)) %>%
+  left_join(group_totals, by = "Randomization.Group") %>%
+  mutate(
+    Percentage = if_else(Answer != "Missing",
+                         round((Count / Group_Total) * 100, 1),
+                         NA_real_)
+  ) %>%
+  select(-Group_Total)
+
+# ============================================
+# 4) Zet naar breed formaat
+# ============================================
+income_loss_summary_wide <- income_loss_summary_group %>%
+  pivot_wider(
+    names_from = Randomization.Group,
+    values_from = c(Count, Percentage),
+    names_glue = "{Randomization.Group}_{.value}"
+  ) %>%
+  mutate(
+    Control_Count = replace_na(Control_Count, 0),
+    Intervention_Count = replace_na(Intervention_Count, 0)
+  )
+
+# ============================================
+# 5) Voeg totaalrij toe
+# ============================================
+total_row <- tibble(
+  Answer = "Total",
+  Control_Count = sum(income_loss_summary_wide$Control_Count),
+  Control_Percentage = sum(income_loss_summary_wide$Control_Percentage, na.rm = TRUE),
+  Intervention_Count = sum(income_loss_summary_wide$Intervention_Count),
+  Intervention_Percentage = sum(income_loss_summary_wide$Intervention_Percentage, na.rm = TRUE)
+)
+
+income_loss_summary_final <- bind_rows(income_loss_summary_wide, total_row)
+
+# ============================================
+# 6) Print output
+# ============================================
+print(income_loss_summary_final)
+# View(income_loss_summary_final)
+
+```
+
+
+# ##################################################################################################
+
+# question 12
+# It has been difficult for me to get the things I need (food, medication or other necessities) due to COVID-19
+
+```{r}
+# ============================================
+# 1) Selecteer data op T1
+# ============================================
+needs_access_data <- summed_data %>%
+  filter(Timepoint == "T1") %>%
+  select(covid19.baseline.12)
+
+# ============================================
+# 2) Maak samenvattende tabel
+# ============================================
+needs_access_summary <- needs_access_data %>%
+  mutate(Answer = case_when(
+    covid19.baseline.12 == 0 ~ "No",
+    covid19.baseline.12 == 1 ~ "Yes",
+    covid19.baseline.12 == 2 ~ "Don't know",
+    is.na(covid19.baseline.12) ~ "Missing"
+  )) %>%
+  group_by(Answer) %>%
+  summarise(Count = n(), .groups = "drop") %>%
+  mutate(Percentage = if_else(Answer != "Missing",
+                              round((Count / sum(Count[Answer != "Missing"])) * 100, 1),
+                              NA_real_))
+
+# Voeg totaalrij toe
+total_row <- tibble(
+  Answer = "Total",
+  Count = sum(needs_access_summary$Count, na.rm = TRUE),
+  Percentage = 100
+)
+
+needs_access_summary_final <- bind_rows(needs_access_summary, total_row)
+
+# Print de tabel
+print(needs_access_summary_final)
+# View(needs_access_summary_final)
+
+```
+
+```{r}
+# ============================================
+# 1) Selecteer data op T1
+# ============================================
+needs_access_group_data <- summed_data %>%
+  filter(Timepoint == "T1") %>%
+  select(Castor.Participant.ID, Randomization.Group, covid19.baseline.12)
+
+# ============================================
+# 2) Bereken totaalaantal per groep (zonder missings)
+# ============================================
+group_totals <- needs_access_group_data %>%
+  filter(!is.na(covid19.baseline.12)) %>%
+  group_by(Randomization.Group) %>%
+  summarise(Group_Total = n(), .groups = "drop")
+
+# ============================================
+# 3) Samenvattende tellingen
+# ============================================
+needs_access_group_summary <- needs_access_group_data %>%
+  mutate(Answer = case_when(
+    covid19.baseline.12 == 0 ~ "No",
+    covid19.baseline.12 == 1 ~ "Yes",
+    covid19.baseline.12 == 2 ~ "Don't know",
+    is.na(covid19.baseline.12) ~ "Missing"
+  )) %>%
+  group_by(Randomization.Group, Answer) %>%
+  summarise(Count = n(), .groups = "drop") %>%
+  tidyr::complete(Randomization.Group, Answer, fill = list(Count = 0)) %>%
+  left_join(group_totals, by = "Randomization.Group") %>%
+  mutate(Percentage = if_else(Answer != "Missing",
+                              round((Count / Group_Total) * 100, 1),
+                              NA_real_)) %>%
+  select(-Group_Total)
+
+# ============================================
+# 4) Zet om naar breed formaat
+# ============================================
+needs_access_group_wide <- needs_access_group_summary %>%
+  pivot_wider(
+    names_from = Randomization.Group,
+    values_from = c(Count, Percentage),
+    names_glue = "{Randomization.Group}_{.value}"
+  ) %>%
+  mutate(
+    Control_Count = replace_na(Control_Count, 0),
+    Intervention_Count = replace_na(Intervention_Count, 0)
+  )
+
+# ============================================
+# 5) Voeg totaalrij toe
+# ============================================
+total_row <- tibble(
+  Answer = "Total",
+  Control_Count = sum(needs_access_group_wide$Control_Count),
+  Control_Percentage = 100,
+  Intervention_Count = sum(needs_access_group_wide$Intervention_Count),
+  Intervention_Percentage = 100
+)
+
+needs_access_group_final <- bind_rows(needs_access_group_wide, total_row)
+
+# ============================================
+# 6) Print output
+# ============================================
+print(needs_access_group_final)
+# View(needs_access_group_final)
+
+```
+
+
+
+# ##################################################################################################
+
+# question 13
+# I have had increased responsibilities due to the COVID-19 pandemic
+
+```{r}
+# ============================================
+# 1) Selecteer T1 data
+# ============================================
+increased_responsibilities_all <- summed_data %>%
+  filter(Timepoint == "T1") %>%
+  select(Castor.Participant.ID, covid19.baseline.13)
+
+# ============================================
+# 2) Tel antwoordopties en bereken percentages
+# ============================================
+responsibility_summary_all <- increased_responsibilities_all %>%
+  mutate(Answer = case_when(
+    covid19.baseline.13 == 0 ~ "No",
+    covid19.baseline.13 == 1 ~ "Yes",
+    covid19.baseline.13 == 2 ~ "Don't know",
+    is.na(covid19.baseline.13) ~ "Missing"
+  )) %>%
+  group_by(Answer) %>%
+  summarise(Count = n(), .groups = "drop") %>%
+  mutate(Percentage = ifelse(Answer != "Missing",
+                             round((Count / sum(Count[Answer != "Missing"])) * 100, 1),
+                             NA_real_))
+
+# ============================================
+# 3) Voeg totaalrij toe
+# ============================================
+total_row_all <- tibble(
+  Answer = "Total",
+  Count = sum(responsibility_summary_all$Count),
+  Percentage = 100
+)
+
+responsibility_summary_all <- bind_rows(responsibility_summary_all, total_row_all)
+
+# ============================================
+# 4) Print output
+# ============================================
+print(responsibility_summary_all)
+# View(responsibility_summary_all)
+
+```
+
+```{r}
+# ============================================
+# 1) Selecteer T1 data
+# ============================================
+increased_responsibilities_group <- summed_data %>%
+  filter(Timepoint == "T1") %>%
+  select(Castor.Participant.ID, Randomization.Group, covid19.baseline.13)
+
+# ============================================
+# 2) Bereken groepsgroottes zonder missings
+# ============================================
+group_totals <- increased_responsibilities_group %>%
+  filter(!is.na(covid19.baseline.13)) %>%
+  group_by(Randomization.Group) %>%
+  summarise(Group_Total = n(), .groups = "drop")
+
+# ============================================
+# 3) Samenvatting per groep en antwoordoptie
+# ============================================
+responsibility_summary_group <- increased_responsibilities_group %>%
+  mutate(Answer = case_when(
+    covid19.baseline.13 == 0 ~ "No",
+    covid19.baseline.13 == 1 ~ "Yes",
+    covid19.baseline.13 == 2 ~ "Don't know",
+    is.na(covid19.baseline.13) ~ "Missing"
+  )) %>%
+  group_by(Randomization.Group, Answer) %>%
+  summarise(Count = n(), .groups = "drop") %>%
+  tidyr::complete(Randomization.Group, Answer, fill = list(Count = 0)) %>%
+  left_join(group_totals, by = "Randomization.Group") %>%
+  mutate(
+    Percentage = if_else(Answer != "Missing",
+                         round((Count / Group_Total) * 100, 1),
+                         NA_real_)
+  ) %>%
+  select(-Group_Total)
+
+# ============================================
+# 4) Zet naar breed formaat
+# ============================================
+responsibility_summary_wide <- responsibility_summary_group %>%
+  pivot_wider(
+    names_from = Randomization.Group,
+    values_from = c(Count, Percentage),
+    names_glue = "{Randomization.Group}_{.value}"
+  ) %>%
+  mutate(
+    Control_Count = replace_na(Control_Count, 0),
+    Intervention_Count = replace_na(Intervention_Count, 0)
+  )
+
+# ============================================
+# 5) Voeg totaalrij toe
+# ============================================
+total_row <- tibble(
+  Answer = "Total",
+  Control_Count = sum(responsibility_summary_wide$Control_Count),
+  Control_Percentage = sum(responsibility_summary_wide$Control_Percentage, na.rm = TRUE),
+  Intervention_Count = sum(responsibility_summary_wide$Intervention_Count),
+  Intervention_Percentage = sum(responsibility_summary_wide$Intervention_Percentage, na.rm = TRUE)
+)
+
+responsibility_summary_final <- bind_rows(responsibility_summary_wide, total_row)
+
+# ============================================
+# 6) Print output
+# ============================================
+print(responsibility_summary_final)
+# View(responsibility_summary_final)
+
+```
+
+# ##################################################################################################
+
+# question 14
+#The COVID-19 pandemic has impacted my psychological health negatively 
+```{r}
+# ============================================
+# 1) Filter data op T1 en selecteer variabele
+# ============================================
+covid_impact_data <- summed_data %>%
+  filter(Timepoint == "T1") %>%
+  select(Castor.Participant.ID, covid19.baseline.14)
+
+# ============================================
+# 2) Definieer antwoordlabels en tel frequenties
+# ============================================
+impact_levels <- c("No", "Yes", "Don't know", "Missing")
+
+impact_counts <- tibble(
+  Answer = impact_levels,
+  Count = c(
+    sum(covid_impact_data$covid19.baseline.14 == 0, na.rm = TRUE),
+    sum(covid_impact_data$covid19.baseline.14 == 1, na.rm = TRUE),
+    sum(covid_impact_data$covid19.baseline.14 == 2, na.rm = TRUE),
+    sum(is.na(covid_impact_data$covid19.baseline.14))
+  )
+)
+
+# ============================================
+# 3) Bereken percentages (excl. missings)
+# ============================================
+total_nonmissing <- sum(!is.na(covid_impact_data$covid19.baseline.14))
+
+impact_counts <- impact_counts %>%
+  mutate(Percentage = if_else(
+    Answer != "Missing",
+    round((Count / total_nonmissing) * 100, 1),
+    NA_real_
+  ))
+
+# ============================================
+# 4) Voeg totaalrij toe
+# ============================================
+total_row <- tibble(
+  Answer = "Total",
+  Count = sum(impact_counts$Count, na.rm = TRUE),
+  Percentage = sum(impact_counts$Percentage, na.rm = TRUE)
+)
+
+impact_summary <- bind_rows(impact_counts, total_row)
+
+# ============================================
+# 5) Bekijk resultaat
+# ============================================
+print(impact_summary)
+# View(impact_summary)
+
+```
+
+```{r}
+# ============================================
+# 1) Filter T1-data en selecteer variabelen
+# ============================================
+covid_impact_group_data <- summed_data %>%
+  filter(Timepoint == "T1") %>%
+  select(Castor.Participant.ID, Randomization.Group, covid19.baseline.14)
+
+# ============================================
+# 2) Tel per groep hoeveel deelnemers géén missende waarde hebben (voor percentages)
+# ============================================
+total_per_group <- covid_impact_group_data %>%
+  filter(!is.na(covid19.baseline.14)) %>%
+  group_by(Randomization.Group) %>%
+  summarise(Total_Nonmissing = n(), .groups = "drop")
+
+# ============================================
+# 3) Categoriseer antwoorden en tel per groep
+# ============================================
+impact_group_summary <- covid_impact_group_data %>%
+  mutate(Answer = case_when(
+    covid19.baseline.14 == 0 ~ "No",
+    covid19.baseline.14 == 1 ~ "Yes",
+    covid19.baseline.14 == 2 ~ "Don't know",
+    is.na(covid19.baseline.14) ~ "Missing"
+  )) %>%
+  group_by(Randomization.Group, Answer) %>%
+  summarise(Count = n(), .groups = "drop") %>%
+  tidyr::complete(Randomization.Group, Answer, fill = list(Count = 0)) %>%
+  left_join(total_per_group, by = "Randomization.Group") %>%
+  mutate(Percentage = if_else(
+    Answer != "Missing",
+    round((Count / Total_Nonmissing) * 100, 1),
+    NA_real_
+  )) %>%
+  select(-Total_Nonmissing)
+
+# ============================================
+# 4) Zet naar breed formaat
+# ============================================
+impact_summary_wide <- impact_group_summary %>%
+  pivot_wider(
+    names_from = Randomization.Group,
+    values_from = c(Count, Percentage),
+    names_glue = "{Randomization.Group}_{.value}"
+  ) %>%
+  mutate(
+    Control_Count = replace_na(Control_Count, 0),
+    Intervention_Count = replace_na(Intervention_Count, 0)
+  )
+
+# ============================================
+# 5) Voeg totaalrij toe
+# ============================================
+total_row <- tibble(
+  Answer = "Total",
+  Control_Count = sum(impact_summary_wide$Control_Count, na.rm = TRUE),
+  Control_Percentage = sum(impact_summary_wide$Control_Percentage, na.rm = TRUE),
+  Intervention_Count = sum(impact_summary_wide$Intervention_Count, na.rm = TRUE),
+  Intervention_Percentage = sum(impact_summary_wide$Intervention_Percentage, na.rm = TRUE)
+)
+
+impact_summary_final <- bind_rows(impact_summary_wide, total_row)
+
+# ============================================
+# 6) Bekijk output
+# ============================================
+print(impact_summary_final)
+# View(impact_summary_final)
+
+```
+
+
+# ##################################################################################################
+
+# question 15
+# I have experienced stigma or discrimination during this time, due to COVID-19
+
+```{r}
+# ============================================
+# 1) Selecteer data voor T1 en deze COVID-vraag
+# ============================================
+stigma_data_all <- summed_data %>%
+  filter(Timepoint == "T1") %>%
+  select(covid19.baseline.15)
+
+# ============================================
+# 2) Maak antwoordlabels en tel frequenties
+# ============================================
+stigma_summary_all <- stigma_data_all %>%
+  mutate(Answer = case_when(
+    covid19.baseline.15 == 0 ~ "No",
+    covid19.baseline.15 == 1 ~ "Yes",
+    covid19.baseline.15 == 2 ~ "Don't know",
+    is.na(covid19.baseline.15) ~ "Missing"
+  )) %>%
+  group_by(Answer) %>%
+  summarise(Count = n(), .groups = "drop") %>%
+  mutate(
+    Percentage = if_else(
+      Answer != "Missing",
+      round((Count / sum(Count[Answer != "Missing"])) * 100, 1),
+      NA_real_
+    )
+  )
+
+# ============================================
+# 3) Voeg totaalrij toe (incl. missings in Count, maar percentage = 100%)
+# ============================================
+total_row_all <- tibble(
+  Answer = "Total",
+  Count = sum(stigma_summary_all$Count),
+  Percentage = 100
+)
+
+stigma_summary_final_all <- bind_rows(stigma_summary_all, total_row_all)
+
+# ============================================
+# 4) Print de tabel
+# ============================================
+print(stigma_summary_final_all)
+# View(stigma_summary_final_all)
+
+
+```
+
+```{r}
+# ============================================
+# 1) Selecteer data voor T1 en deze vraag
+# ============================================
+stigma_data_group <- summed_data %>%
+  filter(Timepoint == "T1") %>%
+  select(Castor.Participant.ID, Randomization.Group, covid19.baseline.15)
+
+# ============================================
+# 2) Totaal per groep (exclusief missings)
+# ============================================
+group_totals <- stigma_data_group %>%
+  filter(!is.na(covid19.baseline.15)) %>%
+  group_by(Randomization.Group) %>%
+  summarise(Group_Total = n(), .groups = "drop")
+
+# ============================================
+# 3) Tellingen per antwoordoptie en groep
+# ============================================
+stigma_summary_group <- stigma_data_group %>%
+  mutate(Answer = case_when(
+    covid19.baseline.15 == 0 ~ "No",
+    covid19.baseline.15 == 1 ~ "Yes",
+    covid19.baseline.15 == 2 ~ "Don't know",
+    is.na(covid19.baseline.15) ~ "Missing"
+  )) %>%
+  group_by(Randomization.Group, Answer) %>%
+  summarise(Count = n(), .groups = "drop") %>%
+  tidyr::complete(Randomization.Group, Answer, fill = list(Count = 0)) %>%
+  left_join(group_totals, by = "Randomization.Group") %>%
+  mutate(
+    Percentage = ifelse(Answer != "Missing",
+                        round((Count / Group_Total) * 100, 1),
+                        NA_real_)
+  ) %>%
+  select(-Group_Total)
+
+# ============================================
+# 4) Zet naar breed formaat
+# ============================================
+stigma_summary_wide <- stigma_summary_group %>%
+  pivot_wider(
+    names_from = Randomization.Group,
+    values_from = c(Count, Percentage),
+    names_glue = "{Randomization.Group}_{.value}"
+  ) %>%
+  mutate(
+    Control_Count = replace_na(Control_Count, 0),
+    Intervention_Count = replace_na(Intervention_Count, 0)
+  )
+
+# ============================================
+# 5) Voeg totaalrij toe
+# ============================================
+total_row <- tibble(
+  Answer = "Total",
+  Control_Count = sum(stigma_summary_wide$Control_Count),
+  Control_Percentage = sum(stigma_summary_wide$Control_Percentage, na.rm = TRUE),
+  Intervention_Count = sum(stigma_summary_wide$Intervention_Count),
+  Intervention_Percentage = sum(stigma_summary_wide$Intervention_Percentage, na.rm = TRUE)
+)
+
+stigma_summary_final_group <- bind_rows(stigma_summary_wide, total_row)
+
+# ============================================
+# 6) Print output
+# ============================================
+print(stigma_summary_final_group)
+# View(stigma_summary_final_group)
+
+```
+
+
+
+# ##################################################################################################
+
+# question 16
+# I have needed a service from an NGO or government and was unable to access it, due to COVID-19. *(e.g. police station, health services, etc.)*
+
+```{r}
+# ============================================
+# 1) Selecteer data op T1
+# ============================================
+service_access_data <- summed_data %>%
+  filter(Timepoint == "T1") %>%
+  select(Castor.Participant.ID, covid19.baseline.16)
+
+# ============================================
+# 2) Antwoorden samenvatten
+# ============================================
+service_access_summary <- service_access_data %>%
+  mutate(Answer = case_when(
+    covid19.baseline.16 == 0 ~ "No",
+    covid19.baseline.16 == 1 ~ "Yes",
+    covid19.baseline.16 == 2 ~ "Don't know",
+    is.na(covid19.baseline.16) ~ "Missing"
+  )) %>%
+  count(Answer, name = "Count") %>%
+  mutate(Percentage = ifelse(Answer != "Missing",
+                             round((Count / sum(Count[Answer != "Missing"])) * 100, 1),
+                             NA_real_))
+
+# ============================================
+# 3) Voeg totaalrij toe
+# ============================================
+total_row <- tibble(
+  Answer = "Total",
+  Count = sum(service_access_summary$Count),
+  Percentage = sum(service_access_summary$Percentage, na.rm = TRUE)
+)
+
+service_access_summary_final <- bind_rows(service_access_summary, total_row)
+
+# ============================================
+# 4) Bekijk resultaat
+# ============================================
+print(service_access_summary_final)
+# View(service_access_summary_final)
+
+```
+
+```{r}
+# ============================================
+# 1) Selecteer data op T1 met groep
+# ============================================
+service_access_data_group <- summed_data %>%
+  filter(Timepoint == "T1") %>%
+  select(Castor.Participant.ID, Randomization.Group, covid19.baseline.16)
+
+# ============================================
+# 2) Totaal per groep (zonder missings)
+# ============================================
+group_totals <- service_access_data_group %>%
+  filter(!is.na(covid19.baseline.16)) %>%
+  group_by(Randomization.Group) %>%
+  summarise(Group_Total = n(), .groups = "drop")
+
+# ============================================
+# 3) Samenvatting per groep
+# ============================================
+service_access_summary_group <- service_access_data_group %>%
+  mutate(Answer = case_when(
+    covid19.baseline.16 == 0 ~ "No",
+    covid19.baseline.16 == 1 ~ "Yes",
+    covid19.baseline.16 == 2 ~ "Don't know",
+    is.na(covid19.baseline.16) ~ "Missing"
+  )) %>%
+  count(Randomization.Group, Answer, name = "Count") %>%
+  tidyr::complete(Randomization.Group, Answer, fill = list(Count = 0)) %>%
+  left_join(group_totals, by = "Randomization.Group") %>%
+  mutate(Percentage = ifelse(Answer != "Missing",
+                             round((Count / Group_Total) * 100, 1),
+                             NA_real_)) %>%
+  select(-Group_Total)
+
+# ============================================
+# 4) Breed formaat
+# ============================================
+service_access_summary_wide <- service_access_summary_group %>%
+  pivot_wider(
+    names_from = Randomization.Group,
+    values_from = c(Count, Percentage),
+    names_glue = "{Randomization.Group}_{.value}"
+  ) %>%
+  mutate(
+    Control_Count = replace_na(Control_Count, 0),
+    Intervention_Count = replace_na(Intervention_Count, 0)
+  )
+
+# ============================================
+# 5) Totaalrij
+# ============================================
+total_row <- tibble(
+  Answer = "Total",
+  Control_Count = sum(service_access_summary_wide$Control_Count),
+  Control_Percentage = sum(service_access_summary_wide$Control_Percentage, na.rm = TRUE),
+  Intervention_Count = sum(service_access_summary_wide$Intervention_Count),
+  Intervention_Percentage = sum(service_access_summary_wide$Intervention_Percentage, na.rm = TRUE)
+)
+
+service_access_summary_final_group <- bind_rows(service_access_summary_wide, total_row)
+
+# ============================================
+# 6) Bekijk resultaat
+# ============================================
+print(service_access_summary_final_group)
+# View(service_access_summary_final_group)
+
+```
+
+
+# ##################################################################################################
+
+# question 17
+# I have had administrative delays, due to COVID-19
+
+```{r}
+# ============================================
+# 1) Selecteer T1 data en variabele
+# ============================================
+admin_delay_data <- summed_data %>%
+  filter(Timepoint == "T1") %>%
+  select(covid19.baseline.17)
+
+# ============================================
+# 2) Samenvatting maken
+# ============================================
+admin_delay_summary <- admin_delay_data %>%
+  mutate(Answer = case_when(
+    covid19.baseline.17 == 0 ~ "No",
+    covid19.baseline.17 == 1 ~ "Yes",
+    covid19.baseline.17 == 2 ~ "Don't know",
+    is.na(covid19.baseline.17) ~ "Missing"
+  )) %>%
+  group_by(Answer) %>%
+  summarise(Count = n(), .groups = "drop") %>%
+  mutate(Percentage = if_else(Answer != "Missing",
+                              round((Count / sum(Count[Answer != "Missing"])) * 100, 1),
+                              NA_real_)) %>%
+  bind_rows(tibble(
+    Answer = "Total",
+    Count = sum(admin_delay_data$covid19.baseline.17 %in% c(0, 1, 2), na.rm = TRUE) + sum(is.na(admin_delay_data$covid19.baseline.17)),
+    Percentage = 100
+  ))
+
+# ============================================
+# 3) Print output
+# ============================================
+print(admin_delay_summary)
+# View(admin_delay_summary)
+
+```
+
+```{r}
+# ============================================
+# 1) Selecteer T1 data met randomisatiegroep
+# ============================================
+admin_delay_data_group <- summed_data %>%
+  filter(Timepoint == "T1") %>%
+  select(Castor.Participant.ID, Randomization.Group, covid19.baseline.17)
+
+# ============================================
+# 2) Totaal per groep (zonder missings)
+# ============================================
+group_totals <- admin_delay_data_group %>%
+  filter(!is.na(covid19.baseline.17)) %>%
+  group_by(Randomization.Group) %>%
+  summarise(Group_Total = n(), .groups = "drop")
+
+# ============================================
+# 3) Tellingen per antwoordoptie en groep
+# ============================================
+admin_delay_summary_group <- admin_delay_data_group %>%
+  mutate(Answer = case_when(
+    covid19.baseline.17 == 0 ~ "No",
+    covid19.baseline.17 == 1 ~ "Yes",
+    covid19.baseline.17 == 2 ~ "Don't know",
+    is.na(covid19.baseline.17) ~ "Missing"
+  )) %>%
+  group_by(Randomization.Group, Answer) %>%
+  summarise(Count = n(), .groups = "drop") %>%
+  tidyr::complete(Randomization.Group, Answer, fill = list(Count = 0)) %>%
+  left_join(group_totals, by = "Randomization.Group") %>%
+  mutate(
+    Percentage = if_else(Answer != "Missing",
+                         round((Count / Group_Total) * 100, 1),
+                         NA_real_)
+  ) %>%
+  select(-Group_Total)
+
+# ============================================
+# 4) Zet naar breed formaat
+# ============================================
+admin_delay_summary_final_group <- admin_delay_summary_group %>%
+  pivot_wider(
+    names_from = Randomization.Group,
+    values_from = c(Count, Percentage),
+    names_glue = "{Randomization.Group}_{.value}"
+  ) %>%
+  mutate(
+    Control_Count = replace_na(Control_Count, 0),
+    Intervention_Count = replace_na(Intervention_Count, 0)
+  )
+
+# ============================================
+# 5) Voeg totaalrij toe
+# ============================================
+total_row <- tibble(
+  Answer = "Total",
+  Control_Count = sum(admin_delay_summary_final_group$Control_Count),
+  Control_Percentage = sum(admin_delay_summary_final_group$Control_Percentage, na.rm = TRUE),
+  Intervention_Count = sum(admin_delay_summary_final_group$Intervention_Count),
+  Intervention_Percentage = sum(admin_delay_summary_final_group$Intervention_Percentage, na.rm = TRUE)
+)
+
+admin_delay_summary_final_group <- bind_rows(admin_delay_summary_final_group, total_row)
+
+# ============================================
+# 6) Print output
+# ============================================
+print(admin_delay_summary_final_group)
+# View(admin_delay_summary_final_group)
+
+```
+
+
+
+
+
+
+
+

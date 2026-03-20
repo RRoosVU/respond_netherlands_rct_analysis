@@ -1,0 +1,1715 @@
+---
+title: "data cleaning and imputations"
+author: "RR"
+date: "2026-03-20"
+output: html_document
+---
+
+
+# Install readr package if not already installed
+# do this for each libary that you will load in the next step
+#```{r setup, include=FALSE}
+
+#if (!requireNamespace("tidyverse ", quietly = TRUE)) {
+#  install.packages("tidyverse")
+#}
+#```
+
+# Load necessary libraries
+```{r}
+library(base)
+library(dplyr)
+library(readr)
+library(readxl)
+library(tidyr)
+library(ggplot2)
+library(lme4)
+library(purrr)
+library(eq5d)
+library(lubridate)
+library(mice)
+library(tidyverse)
+```
+
+
+# Open a file dialog to select the file manually
+#```{r}
+#file_path <- file.choose()
+#```
+# Print the file path
+#```{r}
+#print(file_path)
+#```
+
+# Define the file paths for the datasets
+```{r}
+file_paths <- c(
+  "file path to dataset T0",
+  "file path to dataset T1",
+  "file path to dataset T2",
+  "file path to dataset T3",
+  "file path to dataset T4"
+)
+```
+
+
+# Load all datasets into a list
+```{r}
+studydata_list <- lapply(file_paths, function(path) {
+  read.csv(file = path, header = TRUE, sep = ";")
+})
+```
+
+# Name the datasets in the list to easily identify them later
+```{r}
+names(studydata_list) <- c("T0", "T1", "T2", "T3", "T4")
+```
+
+
+# double check if you named each dataset correctly
+#```{r}
+#head(studydata_list$T0)
+#```
+
+#```{r}
+#head(studydata_list$T1)
+#```
+
+#```{r}
+#head(studydata_list$T2)
+#```
+
+#```{r}
+#head(studydata_list$T3)
+#```
+
+#```{r}
+#head(studydata_list$T4)
+#```
+
+
+# Calculate age (rough estimate: year survey completed on - year born) and place it after 'pl_t0_soc_02'
+```{r}
+studydata_list$T0 <- studydata_list$T0 %>%
+  mutate(
+    # Extract year from 'Survey.Completed.On' and calculate age
+    age = year(dmy_hms(Survey.Completed.On)) - pl_t0_soc_02
+  ) %>%
+  relocate(age, .after = pl_t0_soc_02)  # Move 'age' column right after 'pl_t0_soc_02'
+
+# View the updated dataset to verify the changes
+#View(studydata_list$T0)
+```
+
+
+# There were some typos with capitals in a few variable names (now column names)
+# Function to detect columns with capital letters
+```{r}
+detect_uppercase_columns <- function(names) {
+  uppercase_cols <- grep("[A-Z]", names, value = TRUE)  
+  return(uppercase_cols)  
+}
+```
+
+# Apply this function to each dataset in the list
+```{r}
+uppercase_columns_list <- lapply(studydata_list, function(dataset) {
+  detect_uppercase_columns(colnames(dataset))
+})
+```
+
+# Print the results to see which datasets have columns with capital letters
+```{r}
+names(uppercase_columns_list) <- c("T0","T1", "T2", "T3", "T4")  
+print(uppercase_columns_list)
+```
+
+# Manually identify the column names that need to be fixed
+# Function to clean up column names, including specific corrections
+```{r}
+clean_colnames <- function(names) {
+  # First apply specific capitalization corrections 
+  names <- gsub("T1_COVID19", "t1_covid19", names)  # Correct capitalization in T1
+  names <- gsub("T4_BTQ", "t4_btq", names)          # Correct capitalization in T4
+  
+  # Then apply general substitutions
+  names <- gsub(" ", ".", names)                    # Replace spaces with periods
+  names <- gsub("[^[:alnum:]_]", ".", names)        # Replace special characters with periods
+  names <- gsub("_", ".", names)                    # Replace underscores with periods
+  
+  return(names)
+}
+```
+
+# Apply the clean_colnames function to all datasets in the list
+```{r}
+studydata_list <- lapply(studydata_list, function(data) {
+  colnames(data) <- clean_colnames(colnames(data))
+  return(data)
+})
+```
+
+# Check if the changes have been implemented
+#```{r}
+#lapply(studydata_list, function(data) {
+#  colnames(data)  # Print all columns of each dataset
+#})
+#```
+
+# Add the timepoint column and move it to the front for each dataset
+```{r}
+studydata_list <- lapply(names(studydata_list), function(name) {
+  data <- studydata_list[[name]]
+  data$Timepoint <- name  # Add a 'Timepoint' column with the name of the timepoint
+  data <- data[, c("Timepoint", setdiff(colnames(data), "Timepoint"))]  # Move 'Timepoint' to the front of the dataset
+  return(data)
+})
+names(studydata_list) <- c("T0", "T1", "T2", "T3", "T4")  # Retain the labels for the datasets
+```
+
+# Check the first few rows of each dataset to verify the 'Timepoint' column
+```{r}
+head(studydata_list$T0)
+head(studydata_list$T1)
+head(studydata_list$T2)
+head(studydata_list$T3)
+head(studydata_list$T4)
+```
+
+# Remove the timepoints from column names so you can merge based on column name
+```{r}
+studydata_list <- lapply(studydata_list, function(data) {
+  colnames(data) <- gsub("t[0-4]\\.", "", colnames(data))  # Remove the timepoints from column names
+  return(data)
+})
+```
+
+# Check the first few rows of each dataset to verify the deletion of the timepoint from the column names
+```{r}
+head(studydata_list$T0)
+head(studydata_list$T1)
+head(studydata_list$T2)
+head(studydata_list$T3)
+head(studydata_list$T4)
+```
+
+
+# Function to add prefixes to sociodemographic columns
+# This is needed because the sociodemographics are coded similar but t1 questions differ from t2, t3, t4 (the last 3 are identical)
+```{r}
+add_prefix_to_sociodemographic <- function(data, timepoint) {
+  # Identify sociodemographic columns
+  soc_cols <- grep("^pl.soc", colnames(data), value = TRUE)
+  
+  # Apply prefix based on the timepoint
+  if (timepoint == "T0") {
+    new_names <- paste0("screening_", soc_cols)  # Add 'screening_' prefix for T0
+  } else if (timepoint == "T1") {
+    new_names <- paste0("baseline_", soc_cols)  # Add 'baseline_' prefix for T1
+  } else {
+    new_names <- paste0("followup_", soc_cols)  # Add 'followup_' prefix for T2, T3, T4
+  }
+  
+  # Rename the sociodemographic columns
+  colnames(data)[colnames(data) %in% soc_cols] <- new_names
+  return(data)
+}
+
+```
+
+# Apply this function to all datasets in studydata_list and reassign to the original list
+```{r}
+studydata_list <- setNames(
+  lapply(names(studydata_list), function(name) {
+    data <- studydata_list[[name]]
+    data <- add_prefix_to_sociodemographic(data, name)  # Add appropriate prefix to sociodemographic columns
+    return(data)
+  }),
+  names(studydata_list)  # Reassign the dataset names (T0, T1, T2, T3, T4)
+)
+
+```
+
+# Check the first few rows of each dataset to verify the prefixes have been added to te sociodemographic questions
+```{r}
+head(studydata_list$T0)
+head(studydata_list$T1)
+head(studydata_list$T2)
+head(studydata_list$T3)
+head(studydata_list$T4)
+```
+
+
+
+# Merge all datasets in long format. A long format is needed for Jamovi
+```{r}
+merged_data <- bind_rows(studydata_list)
+```
+
+# view the merged dataset
+#```{r}
+#View(merged_data)
+#```
+
+
+# print column names
+```{r}
+#View column names in a new window
+#View(data.frame(Column_Names = colnames(merged_data)))
+```
+
+
+# remove "pl." from the column names
+```{r}
+# Remove all occurrences of "pl." from column names
+colnames(merged_data) <- gsub("pl\\.", "", colnames(merged_data))
+
+# View updated column names to verify
+#View(data.frame(Column_Names = colnames(merged_data)))
+```
+
+
+# Update column names: remove 'nl.' from csri.nl.* columns
+```{r}
+# Update column names: remove 'nl.' from csri.nl.* columns
+colnames(merged_data) <- colnames(merged_data) %>%
+  gsub("^csri\\.nl\\.", "csri.", .)
+
+# View updated column names to confirm changes
+#print(colnames(merged_data))
+```
+ 
+```{r} 
+# Create a named vector for renaming columns
+column_renaming <- c(
+  "screening_soc.04.Angielski" = "screening_soc.04.English",
+  "screening_soc.04.Arabski" = "screening_soc.04.Arabic",
+  "screening_soc.04.Bengalski" = "screening_soc.04.Bengali",
+  "screening_soc.04.Białoruski" = "screening_soc.04.Belarusian",
+  "screening_soc.04.Czeski" = "screening_soc.04.Czech",
+  "screening_soc.04.Dari" = "screening_soc.04.Dari",
+  "screening_soc.04.Duński" = "screening_soc.04.Danish",
+  "screening_soc.04.Francuski" = "screening_soc.04.French",
+  "screening_soc.04.Hinduski" = "screening_soc.04.Indian",
+  "screening_soc.04.Holenderski" = "screening_soc.04.Dutch",
+  "screening_soc.04.Litewski" = "screening_soc.04.Lithuanian",
+  "screening_soc.04.Łotewski" = "screening_soc.04.Latvian",
+  "screening_soc.04.Niemiecki" = "screening_soc.04.German",
+  "screening_soc.04.Paszto" = "screening_soc.04.Pashto",
+  "screening_soc.04.Polski" = "screening_soc.04.Polish",
+  "screening_soc.04.Rosyjski" = "screening_soc.04.Russian",
+  "screening_soc.04.Rumuński" = "screening_soc.04.Romanian",
+  "screening_soc.04.Słowacki" = "screening_soc.04.Slovak",
+  "screening_soc.04.Szwedzki" = "screening_soc.04.Swedish",
+  "screening_soc.04.Ukraiński" = "screening_soc.04.Ukrainian",
+  "screening_soc.04.Urdu" = "screening_soc.04.Urdu",
+  "screening_soc.04.Węgierski" = "screening_soc.04.Hungarian",
+  "screening_soc.04.Włoski" = "screening_soc.04.Italian",
+  "screening_soc.04.Inne..proszę.określić." = "screening_soc.04.Other",
+  "csri.4.c.Środki.przeciwlękowe..np..oksazepam." = "csri.4.c.Anti-anxiety.agents.(e.g.oxazepam)",
+  "csri.4.c.Leki.przeciwdepresyjne..np..paroksetyna..sertralina..fluoksetyna." = "csri.4.c.Antidepressants.(e.g.paroxetine,sertraline,fluoxetine)",
+  "csri.4.c.Leki.przeciwpsychotyczne..np..haldol." = "csri.4.c.Anti-psychotics(e.g.haldol)",    
+  "csri.4.c.Stabilizatory.nastroju..np..lit..walproinian."  = "csri.4.c.Mood stabilizers(e.g.lithium,valproate)",
+  "csri.4.c.Inne.leki..proszę.określić."  = "csri.4.c.Other.medications(please.specify)",                 
+  "csri.4.c.Nie.wiem" = "csri.4.c.I.don't.know"
+)
+
+# Rename the columns
+colnames(merged_data) <- colnames(merged_data) %>%
+  dplyr::recode(!!!column_renaming)
+```
+
+```{r}
+# View updated column names to confirm changes
+#print(colnames(merged_data))
+ 
+```
+
+
+```{r} 
+ # Controleer op dubbele kolomnamen in merged_data
+
+# Haal alle kolomnamen op
+column_names <- colnames(merged_data)
+
+# Identificeer de dubbele kolomnamen
+duplicate_columns <- column_names[duplicated(column_names)]
+
+# Controleer of er dubbele kolommen zijn en geef de resultaten weer
+if(length(duplicate_columns) > 0){
+  cat("Dubbele kolomnamen gevonden:\n")
+  print(unique(duplicate_columns))
+} else {
+  cat("Geen dubbele kolomnamen gevonden.\n")
+}
+```
+
+
+# ADD RANDOMIZATION
+
+# Open a file dialog to select the file manually
+#```{r}
+#file_path <- file.choose()
+#```
+# Print the file path
+#```{r}
+#print(file_path)
+#```
+
+
+# add randomization group and ICF type to merged dataset
+# Load the randomization data (it's in the file with 'export' in the title)
+```{r}
+randomization_data <- read.csv("file path to dataset with randomization", header=TRUE, sep=";")
+```
+
+# Clean the column names (as defined earlier)
+```{r}
+colnames(randomization_data) <- clean_colnames(colnames(randomization_data))
+```
+
+# View the columns of the randomization data to verify
+```{r}
+print(colnames(randomization_data))
+```
+
+# Rename the column 'Participant.Id' to 'Castor.Participant.ID' in the randomization data
+```{r}
+colnames(randomization_data)[colnames(randomization_data) == "Participant.Id"] <- "Castor.Participant.ID"
+```
+
+
+```{r}
+# Select only 'Castor.Participant.ID', 'Randomization.Group', and 'icf type' columns, en the columns related to pfa/dwm/pm+ from the randomization data
+# Select 'Castor.Participant.ID', 'Randomization.Group', 'icf typ', en de extra kolommen
+randomization_info <- randomization_data %>%
+  select(
+    Castor.Participant.ID, 
+    Randomization.Group, 
+    t0.icf.type,
+    pfa.date, 
+    pfa.student, 
+    randomiz.date, 
+    randomiz.student, 
+    DWM.helper, 
+    DWM.access.date, 
+    DWM.activated, 
+    completed.module.0, 
+    completed.module.1, 
+    completed.module.2, 
+    completed.module.3, 
+    completed.module.4, 
+    completed.module.5, 
+    completed.order, 
+    completed.order.explanation, 
+    completed.days.a, 
+    completed.days.b, 
+    PM.informed.date, 
+    PM.informed.student, 
+    PM.interested.a, 
+    PM.helper, 
+    PM.interested.b, 
+    PM.session.1, 
+    PM.session.1.date, 
+    PM.session.1.other, 
+    PM.session.2, 
+    PM.session.2.date, 
+    PM.session.2.other, 
+    PM.session.3, 
+    PM.session.3.date, 
+    PM.session.3.other, 
+    PM.session.4, 
+    PM.session.4.date, 
+    PM.session.4.other, 
+    PM.session.5, 
+    PM.session.5.date, 
+    PM.session.5.other
+  )
+
+
+# Ensure 'Castor.Participant.ID' is of the same type in both datasets
+merged_data$Castor.Participant.ID <- as.character(merged_data$Castor.Participant.ID)
+randomization_info$Castor.Participant.ID <- as.character(randomization_info$Castor.Participant.ID)
+```
+
+# Now merge the randomization data into the merged dataset by 'Castor.Participant.ID'
+```{r}
+# Merge the randomization data using left_join (dplyr method)
+merged_data <- merged_data %>%
+  left_join(randomization_info, by = "Castor.Participant.ID")
+```
+
+# Move 'Randomization.Group' and 't0.icf.type' to the front of the dataset
+```{r}
+merged_data <- merged_data %>%
+  select(Randomization.Group, t0.icf.type, everything())
+```
+
+# Verify the change by checking the first few rows
+```{r}
+head(merged_data)
+```
+
+# View the column names of the merged dataset
+#```{r}
+#print(colnames(merged_data))
+#```
+
+# Use View to view the merged dataset
+#```{r}
+#View(merged_data)
+#```
+
+
+# REMOVE EXCLUDED PARTICIPANTS
+
+# the merged file still includes the excluded participants (excluded at screening and one also filled in T1 because he gave a hair sample)
+```{r}
+# Count the total number of rows in the merged dataset
+total_rows <- nrow(merged_data)
+
+# Print the total number of rows
+cat("Total number of rows in the merged dataset:", total_rows, "\n")
+``` 
+
+
+# Filter out excluded participants as indicated in Castor - delete them
+```{r}
+filtered_data <- merged_data[merged_data$Castor.Participant.Status != "Excluded", ]
+```
+
+
+# Count the number of excluded participants per timepoint
+```{r}
+# Count and list the excluded participants for each timepoint
+excluded_data <- merged_data %>%
+  filter(Castor.Participant.Status == "Excluded") %>%
+  group_by(Timepoint) %>%
+  summarize(
+    excluded_count = n(),
+    excluded_ids = paste(Castor.Participant.ID, collapse = ", ")
+  )
+
+# Custom print function to format the output as you want
+cat("Number of excluded participants and their IDs per timepoint:\n\n")
+excluded_data %>%
+  pmap(function(Timepoint, excluded_count, excluded_ids) {
+    cat(paste0("Timepoint: ", Timepoint, "\n"))
+    cat(paste0("Excluded Count: ", excluded_count, "\n"))
+    cat(paste0("Excluded IDs: ", excluded_ids, "\n\n"))
+  })
+```
+
+
+# 44 participants were excluded, and 46 assessments are excluded, because:
+# Participant NL-VUA-xxxx filled in T0 twice due to technical issues
+# Participant NL-VUA-xxxx was excluded but willing to give a hair sample and therefor still filled in T1
+
+# the merged file still includes the excluded participants (excluded at screening and one also filled in T1 because he gave a hair sample). they are excluded in the 'filtered' dataset.
+```{r}
+# Count the total number of rows in the merged dataset
+total_rows <- nrow(filtered_data)
+
+# Print the total number of rows
+cat("Total number of rows in the filtered_data:", total_rows, "\n")
+``` 
+
+
+# Use View to view the filtered dataset
+#```{r}
+#View(filtered_data)
+#```
+
+# Count unique participants who are in either the Intervention or Control group
+```{r}
+randomized_count <- filtered_data %>%
+  filter(Randomization.Group %in% c("Control", "Intervention")) %>%
+  summarise(Randomized_Participant_Count = n_distinct(Castor.Participant.ID))
+
+# Display the randomized participant count
+cat("Number of randomized participants:", randomized_count$Randomized_Participant_Count, "\n")
+``` 
+# Verify that the number of randomized participants is 218. 
+
+
+# Count the number of rows per timepoint
+```{r}
+rows_per_timepoint <- filtered_data %>%
+  group_by(Timepoint) %>%
+  summarise(Row_Count = n(), .groups = "drop")
+
+# Display the count of rows per timepoint
+print(rows_per_timepoint)
+
+```
+
+# so no rows are missing on t0 or t1, only for t2/3/4
+
+# NOTE ON MISSING ASSESSMENTS FOR PARTICIPANTS:
+# some participants received less questionnaires if they told us they no longer wanted to participate. they are missing (missing row, e.g. on T2, T3 and T4) in the dataset.
+# other participants received questionnaires, but didnt fill them in. They are in the dataset, but the cells are empty (i.e. show NA)
+# and for some participants (n=9), T3 wasn't sen't bc it got too close to T4
+# when I leave it as it is, and I look at how many participants didn't fill in a questionnaire, it only includes those participants whom a questionnaire was sent to.
+# so i added rows with NA for these participants:
+
+
+# Identify duplicate rows per participant per timepoint
+```{r}
+# Identify duplicate rows per participant per timepoint
+duplicates_check <- filtered_data %>%
+  group_by(Castor.Participant.ID, Timepoint) %>%
+  summarise(Duplicate_Count = n(), .groups = "drop") %>%
+  filter(Duplicate_Count > 1)
+
+# Display the participants and timepoints with duplicate rows
+if (nrow(duplicates_check) > 0) {
+  cat("Participants with duplicate rows per timepoint:\n")
+  print(duplicates_check)
+} else {
+  cat("No duplicate rows found for any participant per timepoint.\n")
+}
+```
+
+
+# Identify Participants Missing at T2, T3, and T4
+```{r}
+# Identify participants in each time point
+participants_T1 <- filtered_data %>% filter(Timepoint == "T1") %>% pull(Castor.Participant.ID) %>% unique()
+participants_T2 <- filtered_data %>% filter(Timepoint == "T2") %>% pull(Castor.Participant.ID) %>% unique()
+participants_T3 <- filtered_data %>% filter(Timepoint == "T3") %>% pull(Castor.Participant.ID) %>% unique()
+participants_T4 <- filtered_data %>% filter(Timepoint == "T4") %>% pull(Castor.Participant.ID) %>% unique()
+
+# Find participants in T1 but missing in T2, T3, or T4
+missing_in_T2 <- setdiff(participants_T1, participants_T2)
+missing_in_T3 <- setdiff(participants_T1, participants_T3)
+missing_in_T4 <- setdiff(participants_T1, participants_T4)
+
+# Create a data frame summarizing missing time points for each participant
+missing_timepoints_summary <- data.frame(
+  Castor.Participant.ID = participants_T1,
+  Missing_T2 = participants_T1 %in% missing_in_T2,
+  Missing_T3 = participants_T1 %in% missing_in_T3,
+  Missing_T4 = participants_T1 %in% missing_in_T4
+)
+
+# Filter the data frame to show only participants missing from at least one time point
+missing_timepoints_summary <- missing_timepoints_summary %>%
+  filter(Missing_T2 | Missing_T3 | Missing_T4)
+
+# Display the summary of missing time points for each participant
+print("Participants missing at timepoints:")
+print(missing_timepoints_summary)
+```
+
+
+# Create Missing Rows for These Participants and Timepoints
+```{r}
+# Create a dataframe of missing participants and timepoints
+missing_rows <- missing_timepoints_summary %>%
+  pivot_longer(cols = c(Missing_T2, Missing_T3, Missing_T4), 
+               names_to = "Timepoint", 
+               values_to = "Is_Missing") %>%
+  filter(Is_Missing) %>%  # Keep only rows where the participant is missing
+  mutate(Timepoint = case_when(
+    Timepoint == "Missing_T2" ~ "T2",
+    Timepoint == "Missing_T3" ~ "T3",
+    Timepoint == "Missing_T4" ~ "T4"
+  )) %>%
+  select(Castor.Participant.ID, Timepoint)
+```
+
+# Add Randomization Group and Other Participant-Level Variables
+```{r}
+# Add Randomization Group and ICF Type to Missing Participants
+# Identify participant-level variables to include
+participant_level_vars <- c("Randomization.Group", "t0.icf.type")  # Toegevoegd: t0.icf.type
+
+# Extract participant-level data (nu inclusief ICF type)
+participant_level_data <- filtered_data %>%
+  select(Castor.Participant.ID, all_of(participant_level_vars)) %>%
+  distinct()
+
+# Merge participant-level data into missing_rows
+missing_rows <- missing_rows %>%
+  left_join(participant_level_data, by = "Castor.Participant.ID")
+
+# Ensure participant-level variables are filled (indien ze deels ontbreken)
+missing_rows <- missing_rows %>%
+  group_by(Castor.Participant.ID) %>%
+  fill(all_of(participant_level_vars), .direction = "downup") %>%  # Vul lege waarden aan per participant
+  ungroup()
+
+# Fill other columns with NA (if any additional columns are required)
+missing_rows <- missing_rows %>%
+  mutate(across(everything(), ~replace_na(., NA)))
+
+```
+
+# Append the Missing Rows to the Original Dataset
+```{r}
+# Append the missing rows to the original dataset
+filtered_data <- bind_rows(filtered_data, missing_rows)
+```
+
+# Verify the Updated Dataset
+```{r}
+# Check the updated dataset
+cat("Number of rows after adding missing participants:", nrow(filtered_data), "\n")
+cat("Number of unique participants in the updated dataset:", 
+    n_distinct(filtered_data$Castor.Participant.ID), "\n")
+```
+
+
+# Count Unique Participants at Each Timepoint
+```{r}
+# Count unique participants at each timepoint
+participant_count_per_timepoint <- filtered_data %>%
+  group_by(Timepoint) %>%
+  summarise(Participant_Count = n_distinct(Castor.Participant.ID))
+
+# Display the participant count per timepoint
+print("Participant counts per timepoint:")
+print(participant_count_per_timepoint)
+```
+
+
+#```{r}
+#View(filtered_data)
+#```
+
+# View the column names
+```{r}
+#print(colnames(filtered_data))
+```
+
+
+# ########################################################
+
+# Save the cleaned dataset WITHOUT imputations AND WITHOUT sumscores 
+# Specify the directory where you want to save the merged data
+```{r}
+output_directory_included <- "file path to where you want to save dataset/2025 merged and cleaned"
+```
+
+# Create the directory if it doesn't exist
+```{r}
+if (!dir.exists(output_directory_included)) {
+  dir.create(output_directory_included, recursive = TRUE)
+}
+```
+
+# Save the cleaned dataset (merged and without excluded participants) in the specified directory
+```{r}
+write.csv(filtered_data, file.path(output_directory_included, 'merged_t0_t4_data_before_imputations_without_sumscores_without_excluded_participants.simple.code.csv'), row.names = FALSE)
+```
+
+# Confirm the file was saved
+```{r}
+if (file.exists(file.path(output_directory_included, 'merged_t0_t4_data_before_imputations_without_sumscores_without_excluded_participants.simple.code.csv'))) {
+  print("Dataset T0-T4 without excluded participants saved successfully.")
+} else {
+  stop("Dataset T0-T4 without excluded participants could not be saved.")
+}
+```
+
+# ########################################################
+
+
+# IMPUTATIONS
+
+# PHQ-9, question 1 - 10
+```{r}
+# 1) Define all PHQ-9 columns (1 to 9 + 10)
+phq9_all_columns <- c("phq9.01", "phq9.02", "phq9.03", "phq9.04", 
+                      "phq9.05", "phq9.06", "phq9.07", "phq9.08", 
+                      "phq9.09", "phq9.10")
+
+# 2) Filter data for T1, T2, T3, and T4
+filtered_data_phq9_all <- filtered_data %>%
+  filter(Timepoint %in% c("T1", "T2", "T3", "T4"))
+
+# 3) Track missingness per participant (any of Q1–Q9 + Q10)
+missing_phq9_data_all <- filtered_data_phq9_all %>%
+  select(Castor.Participant.ID, Timepoint, all_of(phq9_all_columns)) %>%
+  mutate(across(all_of(phq9_all_columns), is.na)) %>%
+  rowwise() %>%
+  mutate(
+    total_skipped = sum(c_across(all_of(phq9_all_columns))),
+    percent_skipped = total_skipped / length(phq9_all_columns) * 100
+  ) %>%
+  ungroup()
+
+# 4) Filter only rows where at least one question was skipped
+missing_phq9_data_filtered_all <- missing_phq9_data_all %>%
+  filter(total_skipped > 0)
+
+# 5) Summarize how many participants skipped how many questions, divided by timepoint
+skipped_phq9_summary_per_timepoint_all <- missing_phq9_data_filtered_all %>%
+  group_by(Timepoint, total_skipped) %>%
+  summarise(number_of_participants = n()) %>%
+  arrange(Timepoint, total_skipped)
+
+# 6) Print the summary
+print(skipped_phq9_summary_per_timepoint_all)
+
+```
+
+# PHQ-9, question 1 - 9
+```{r}
+# Select PHQ-9 questions 1 to 9 columns
+phq9_columns_1_to_9 <- c("phq9.01", "phq9.02", "phq9.03", "phq9.04", 
+                         "phq9.05", "phq9.06", "phq9.07", "phq9.08", 
+                         "phq9.09")
+
+# Filter data to only include rows from T1, T2, T3, and T4
+filtered_data_phq9_1_to_9 <- filtered_data %>%
+  filter(Timepoint %in% c("T1", "T2", "T3", "T4"))
+
+# Track missingness per participant for PHQ-9 questions 1 to 9 and divide per timepoint
+missing_phq9_data_1_to_9 <- filtered_data_phq9_1_to_9 %>%
+  select(Castor.Participant.ID, Timepoint, all_of(phq9_columns_1_to_9)) %>%
+  mutate(across(all_of(phq9_columns_1_to_9), is.na)) %>%
+  rowwise() %>%
+  mutate(total_skipped = sum(c_across(all_of(phq9_columns_1_to_9))),          
+         percent_skipped = total_skipped / length(phq9_columns_1_to_9) * 100)
+
+# Filter only rows where at least one question was skipped
+missing_phq9_data_filtered_1_to_9 <- missing_phq9_data_1_to_9 %>%
+  filter(total_skipped > 0)
+
+# View missing data in a new window
+#View(missing_phq9_data_filtered_1_to_9)
+
+# Summarize how many participants skipped how many questions, divided by timepoint
+skipped_phq9_summary_per_timepoint_1_to_9 <- missing_phq9_data_filtered_1_to_9 %>%
+  group_by(Timepoint, total_skipped) %>%
+  summarise(number_of_participants = n()) %>%
+  arrange(Timepoint, total_skipped)
+
+# Print the summary
+print(skipped_phq9_summary_per_timepoint_1_to_9)
+
+```
+
+
+# PHQ-9, question 10 only
+```{r}
+# Select PHQ-9 question 10 column
+phq9_columns_10 <- "phq9.10"
+
+# Filter data to only include rows from T1, T2, T3, and T4
+filtered_data_phq9_10 <- filtered_data %>%
+  filter(Timepoint %in% c("T1", "T2", "T3", "T4"))
+
+# Track missingness per participant for PHQ-9 question 10 and divide per timepoint
+missing_phq9_data_10 <- filtered_data_phq9_10 %>%
+  select(Castor.Participant.ID, Timepoint, all_of(phq9_columns_10)) %>%
+  mutate(across(all_of(phq9_columns_10), is.na)) %>%
+  rowwise() %>%
+  mutate(total_skipped = sum(c_across(all_of(phq9_columns_10))),          
+         percent_skipped = total_skipped / length(phq9_columns_10) * 100)
+
+# Filter only rows where at least one question was skipped
+missing_phq9_data_filtered_10 <- missing_phq9_data_10 %>%
+  filter(total_skipped > 0)
+
+# View missing data in a new window
+#View(missing_phq9_data_filtered_10)
+
+# Summarize how many participants skipped question 10, divided by timepoint
+skipped_phq9_summary_per_timepoint_10 <- missing_phq9_data_filtered_10 %>%
+  group_by(Timepoint, total_skipped) %>%
+  summarise(number_of_participants = n()) %>%
+  arrange(Timepoint, total_skipped)
+
+# Print the summary
+print(skipped_phq9_summary_per_timepoint_10)
+
+```
+
+# so there is one participant who missed 2 questions at t3: one from q1-9, and q10. 
+# identify the participant: 
+```{r}
+# Define PHQ-9 columns
+phq9_columns_1_to_9 <- c("phq9.01", "phq9.02", "phq9.03", "phq9.04", 
+                         "phq9.05", "phq9.06", "phq9.07", "phq9.08", 
+                         "phq9.09")
+
+phq9_column_10 <- "phq9.10"
+
+# Filter for T3 only
+phq9_t3 <- filtered_data %>%
+  filter(Timepoint == "T3") %>%
+  select(Castor.Participant.ID, all_of(phq9_columns_1_to_9), all_of(phq9_column_10))
+
+# Find the participant missing exactly 1 Q1-9 item + Q10
+missing_details <- phq9_t3 %>%
+  mutate(
+    missing_1_to_9 = rowSums(is.na(select(., all_of(phq9_columns_1_to_9)))),  # Count missing Q1-9
+    missing_10 = ifelse(is.na(phq9.10), 1, 0)  # Check if Q10 is missing
+  ) %>%
+  filter(missing_1_to_9 == 1 & missing_10 == 1)  # Only keep the participant who matches this
+
+# Show participant ID and missing items
+print(missing_details)
+
+```
+
+# step 1: impute for question 1-9:
+```{r}
+# Get the participant ID
+participant_id <- missing_details$Castor.Participant.ID
+
+# Identify the missing question (moet maar één vraag zijn)
+missing_question <- phq9_t3 %>%
+  filter(Castor.Participant.ID == participant_id) %>%
+  select(all_of(phq9_columns_1_to_9)) %>%
+  select(where(is.na)) %>%
+  colnames()
+
+# Compute the participant's average score for Q1-9 (excluding NA) and round it
+average_value <- phq9_t3 %>%
+  filter(Castor.Participant.ID == participant_id) %>%
+  select(all_of(phq9_columns_1_to_9)) %>%
+  select(-all_of(missing_question)) %>%
+  unlist() %>%
+  mean(na.rm = TRUE) %>%
+  round()  # <-- Round to the nearest whole number
+
+# ✅ Fix: Impute ONLY for T3 (niet voor andere tijdspunten!)
+filtered_data <- filtered_data %>%
+  mutate(across(all_of(missing_question), 
+                ~ifelse(Castor.Participant.ID == participant_id & Timepoint == "T3" & is.na(.), 
+                        average_value, .)))
+
+```
+
+# Check if the Value is No Longer Missing
+```{r}
+# Check if the missing value is now filled
+filtered_data %>%
+  filter(Castor.Participant.ID == participant_id & Timepoint == "T3") %>%
+  select(Castor.Participant.ID, Timepoint, all_of(missing_question))
+```
+
+# step 2, impute for q10 in case we want to use q10 later:
+
+```{r}
+# Check data types before MICE
+str(filtered_data %>%
+  filter(Timepoint == "T3") %>%
+  select(Castor.Participant.ID, Timepoint, phq9.10, all_of(phq9_columns_1_to_9)))
+```
+
+# Step 1: Convert PHQ-9 Q1–Q9 to Numeric & Q10 to Factor
+```{r}
+# Convert PHQ-9 Q1–Q9 to numeric (MICE needs numeric predictors)
+filtered_data <- filtered_data %>%
+  mutate(across(all_of(phq9_columns_1_to_9), ~ as.numeric(as.character(.))))
+
+# Convert PHQ-9 Q10 to an ordered factor (ordinal for polr)
+filtered_data$phq9.10 <- factor(filtered_data$phq9.10, levels = c(0, 1, 2, 3), ordered = TRUE)
+```
+
+```{r}
+# Check data types before MICE
+str(filtered_data %>%
+  filter(Timepoint == "T3") %>%
+  select(Castor.Participant.ID, Timepoint, phq9.10, all_of(phq9_columns_1_to_9)))
+```
+
+# Step 2: Run MICE
+# q10 is predicted based on q1-9, randomisation group
+```{r}
+# Stap 1: Selecteer dataset voor imputatie (alleen T3)
+mice_data <- filtered_data %>%
+  filter(Timepoint == "T3") %>%
+  select(Castor.Participant.ID, Timepoint, phq9.10, all_of(phq9_columns_1_to_9), Randomization.Group)
+
+# Stap 2: Zet variabelen om naar het juiste type
+mice_data <- mice_data %>%
+  mutate(
+    Randomization.Group = as.factor(Randomization.Group),
+    Timepoint = as.factor(Timepoint),  # T3 wordt een factor
+    phq9.10 = factor(phq9.10, levels = c(0, 1, 2, 3), ordered = TRUE)  # Ordinale factor voor "polr"
+  )
+
+# Stap 3: Definieer de MICE-methoden
+mice_methods <- rep("", ncol(mice_data))
+names(mice_methods) <- colnames(mice_data)
+mice_methods["phq9.10"] <- "polr"  # Gebruik proportional odds model voor PHQ-9 Q10
+
+# Stap 4: Maak een predictorMatrix en zorg dat ID niet als predictor wordt gebruikt
+mice_pred <- make.predictorMatrix(mice_data)
+mice_pred[, "Castor.Participant.ID"] <- 0
+mice_pred["Castor.Participant.ID", ] <- 0
+
+# Stap 5: Voer multiple imputation uit met de "polr" methode (ALLEEN T3)
+mice_imputed <- mice(
+  data = mice_data,
+  method = mice_methods,
+  predictorMatrix = mice_pred,
+  m = 5,
+  maxit = 50,
+  seed = 123
+)
+
+# Stap 6: Controleer of Randomization.Group is gebruikt als predictor
+print(mice_imputed$predictorMatrix)
+
+# Stap 7: Haal de eerste gecomplete dataset op
+mice_completed <- complete(mice_imputed, 1)
+
+# Stap 8: Converteer PHQ-9 Q10 terug naar een ordered factor (0–3)
+mice_completed <- mice_completed %>%
+  mutate(phq9.10 = factor(phq9.10, levels = c(0, 1, 2, 3), ordered = TRUE))
+
+# Stap 9: Merge de geïmputeerde Q10-waarden terug in de hoofd-dataset (alleen voor T3)
+filtered_data <- filtered_data %>%
+  left_join(
+    mice_completed %>% select(Castor.Participant.ID, Timepoint, phq9.10),
+    by = c("Castor.Participant.ID", "Timepoint"),
+    suffix = c("", "_imputed")
+  ) %>%
+  mutate(
+    phq9.10 = ifelse(Timepoint == "T3" & is.na(phq9.10), phq9.10_imputed, phq9.10)
+  ) %>%
+  select(-phq9.10_imputed)
+
+# Stap 10: Controleer of de imputatie correct is toegepast (moet alleen voor T3 zijn)
+filtered_data %>%
+  filter(Timepoint == "T3") %>%
+  summarise(
+    total_missing_after_imputation = sum(is.na(phq9.10))
+  ) %>%
+  print()
+
+```
+
+
+# Final Step: Check if q10 Was Imputed Correctly
+```{r}
+filtered_data %>%
+  filter(Castor.Participant.ID == participant_id & Timepoint == "T3") %>%
+  select(Castor.Participant.ID, Timepoint, phq9.10)
+
+
+```
+
+```{r}
+print(missing_details) # Voor imputatie
+filtered_data %>%
+  filter(Castor.Participant.ID == participant_id & Timepoint == "T3") %>%
+  select(Castor.Participant.ID, Timepoint, all_of(phq9_all_columns)) %>%
+  print() # Na imputatie
+```
+
+# MICE only uses predictors that really contribute to the imputation. check if it used it:
+```{r}
+# Bekijk de imputatie-instellingen
+print(mice_imputed$method)
+
+# Bekijk de invloed van predictoren in het MICE-model
+print(mice_imputed$predictorMatrix)
+``` 
+# yes it  used it. 
+# note: also when randomisation group was not added to mice, it imputed with 3. timepoint is not a predictor, as we only impute one item at t3.
+
+# double check: PHQ-9, question 1 - 10
+```{r}
+# 1) Define all PHQ-9 columns (1 to 9 + 10)
+phq9_all_columns <- c("phq9.01", "phq9.02", "phq9.03", "phq9.04", 
+                      "phq9.05", "phq9.06", "phq9.07", "phq9.08", 
+                      "phq9.09", "phq9.10")
+
+# 2) Filter data for T1, T2, T3, and T4
+filtered_data_phq9_all <- filtered_data %>%
+  filter(Timepoint %in% c("T1", "T2", "T3", "T4"))
+
+# 3) Track missingness per participant (any of Q1–Q9 + Q10)
+missing_phq9_data_all <- filtered_data_phq9_all %>%
+  select(Castor.Participant.ID, Timepoint, all_of(phq9_all_columns)) %>%
+  mutate(across(all_of(phq9_all_columns), is.na)) %>%
+  rowwise() %>%
+  mutate(
+    total_skipped = sum(c_across(all_of(phq9_all_columns))),
+    percent_skipped = total_skipped / length(phq9_all_columns) * 100
+  ) %>%
+  ungroup()
+
+# 4) Filter only rows where at least one question was skipped
+missing_phq9_data_filtered_all <- missing_phq9_data_all %>%
+  filter(total_skipped > 0)
+
+# 5) Summarize how many participants skipped how many questions, divided by timepoint
+skipped_phq9_summary_per_timepoint_all <- missing_phq9_data_filtered_all %>%
+  group_by(Timepoint, total_skipped) %>%
+  summarise(number_of_participants = n()) %>%
+  arrange(Timepoint, total_skipped)
+
+# 6) Print the summary
+print(skipped_phq9_summary_per_timepoint_all)
+
+
+
+```
+
+# GAD-7
+```{r}
+# Select GAD-7 columns for questions 1 to 7
+gad7_columns <- c("gad7.1", "gad7.2", "gad7.3", "gad7.4", 
+                  "gad7.5", "gad7.6", "gad7.7")
+
+# Filter data to only include rows from T1, T2, T3, and T4
+filtered_data_gad7 <- filtered_data %>%
+  filter(Timepoint %in% c("T1", "T2", "T3", "T4"))
+
+# Track missingness per participant for GAD-7 questions and divide per timepoint
+missing_gad7_data <- filtered_data_gad7 %>%
+  select(Castor.Participant.ID, Timepoint, all_of(gad7_columns)) %>%
+  mutate(across(all_of(gad7_columns), is.na)) %>%
+  rowwise() %>%
+  mutate(total_skipped = sum(c_across(all_of(gad7_columns))),          
+         percent_skipped = total_skipped / length(gad7_columns) * 100)
+
+# Filter only rows where at least one question was skipped
+missing_gad7_data_filtered <- missing_gad7_data %>%
+  filter(total_skipped > 0)
+
+# View missing data in a new window
+#View(missing_gad7_data_filtered)
+
+# Summarize how many participants skipped how many questions, divided by timepoint
+skipped_gad7_summary_per_timepoint <- missing_gad7_data_filtered %>%
+  group_by(Timepoint, total_skipped) %>%
+  summarise(number_of_participants = n()) %>%
+  arrange(Timepoint, total_skipped)
+
+# Print the summary
+print(skipped_gad7_summary_per_timepoint)
+
+```
+# so no imputations are needed for the GAD-7. 
+
+
+# PCL-5
+```{r}
+# Select PCL-5 columns for questions 1 to 8
+pcl5_columns <- c("pcl5.1", "pcl5.2", "pcl5.3", "pcl5.4", 
+                  "pcl5.5", "pcl5.6", "pcl5.7", "pcl5.8")
+
+# Filter data to only include rows from T1, T2, T3, and T4
+filtered_data_pcl5 <- filtered_data %>%
+  filter(Timepoint %in% c("T1", "T2", "T3", "T4"))
+
+# Track missingness per participant for PCL-5 questions and divide per timepoint
+missing_pcl5_data <- filtered_data_pcl5 %>%
+  select(Castor.Participant.ID, Timepoint, all_of(pcl5_columns)) %>%
+  mutate(across(all_of(pcl5_columns), is.na)) %>%
+  rowwise() %>%
+  mutate(total_skipped = sum(c_across(all_of(pcl5_columns))),          
+         percent_skipped = total_skipped / length(pcl5_columns) * 100)
+
+# Filter only rows where at least one question was skipped
+missing_pcl5_data_filtered <- missing_pcl5_data %>%
+  filter(total_skipped > 0)
+
+# View missing data in a new window
+#View(missing_pcl5_data_filtered)
+
+# Summarize how many participants skipped how many questions, divided by timepoint
+skipped_pcl5_summary_per_timepoint <- missing_pcl5_data_filtered %>%
+  group_by(Timepoint, total_skipped) %>%
+  summarise(number_of_participants = n()) %>%
+  arrange(Timepoint, total_skipped)
+
+# Print the summary
+print(skipped_pcl5_summary_per_timepoint)
+```
+
+```{r}
+# Hoeveel deelnemers missen oorspronkelijk 1 t/m 4 items?
+missing_one_to_four_pcl5_per_timepoint <- filtered_data_pcl5 %>%
+  select(Castor.Participant.ID, Timepoint, all_of(pcl5_columns)) %>%
+  mutate(missing_count = rowSums(is.na(select(., all_of(pcl5_columns))))) %>%
+  filter(missing_count >= 1 & missing_count <= 4) %>%
+  select(Castor.Participant.ID, Timepoint, missing_count) %>%
+  arrange(Timepoint)
+
+# Print de originele lijst
+print(missing_one_to_four_pcl5_per_timepoint)
+
+# Totaal aantal deelnemers
+nrow(missing_one_to_four_pcl5_per_timepoint)
+```
+
+
+# Identificeer deelnemers die precies 1 item missen
+```{r}
+# Definieer PCL-5 vragen
+pcl5_columns <- c("pcl5.1", "pcl5.2", "pcl5.3", "pcl5.4", 
+                  "pcl5.5", "pcl5.6", "pcl5.7", "pcl5.8")
+
+# Filter dataset voor T1-T4
+filtered_data_pcl5 <- filtered_data %>%
+  filter(Timepoint %in% c("T1", "T2", "T3", "T4"))
+
+# Selecteer deelnemers met precies 1 missend item
+missing_one_pcl5_per_timepoint <- filtered_data_pcl5 %>%
+  select(Castor.Participant.ID, Timepoint, all_of(pcl5_columns)) %>%
+  mutate(missing_count = rowSums(is.na(select(., all_of(pcl5_columns))))) %>%
+  filter(missing_count == 1) %>%
+  rowwise() %>%
+  mutate(missing_question = names(select(., all_of(pcl5_columns)))[which(is.na(c_across(all_of(pcl5_columns))))]) %>%
+  ungroup() %>%
+  select(Castor.Participant.ID, Timepoint, missing_question, all_of(pcl5_columns)) %>%
+  arrange(Timepoint)
+
+# Print de lijst met deelnemers, tijdstip, antwoorden en de ontbrekende vraag
+print(missing_one_pcl5_per_timepoint)
+
+
+```
+
+
+# Simpele imputatie voor PCL-5 deelnemers met 1 missend item
+```{r}
+# Simpele imputatie voor PCL-5 deelnemers met 1 missend item
+for (i in 1:nrow(missing_one_pcl5_per_timepoint)) {
+  
+  # Haal deelnemer-ID en timepoint op
+  participant_id <- missing_one_pcl5_per_timepoint$Castor.Participant.ID[i]
+  timepoint <- missing_one_pcl5_per_timepoint$Timepoint[i]
+  
+  # Identificeer het missende item
+  missing_question <- missing_one_pcl5_per_timepoint$missing_question[i]
+
+  # Bereken het gemiddelde van de andere ingevulde items en rond af
+  average_value <- filtered_data %>%
+    filter(Castor.Participant.ID == participant_id, Timepoint == timepoint) %>%
+    select(all_of(pcl5_columns)) %>%
+    select(-all_of(missing_question)) %>%
+    unlist() %>%
+    mean(na.rm = TRUE) %>%
+    round()
+
+  # Vul het missende item in met het berekende gemiddelde
+  filtered_data[filtered_data$Castor.Participant.ID == participant_id & 
+                filtered_data$Timepoint == timepoint, missing_question] <- average_value
+}
+
+```
+
+
+```{r}
+# Controleer per deelnemer en alleen voor het tijdpunt waar ze een item misten
+filtered_data %>%
+  semi_join(missing_one_pcl5_per_timepoint, by = c("Castor.Participant.ID", "Timepoint")) %>%
+  select(Castor.Participant.ID, Timepoint, all_of(pcl5_columns)) %>%
+  print()
+
+
+```
+
+```{r}
+# Controle: Zijn er nog deelnemers met precies 1 missend item?
+filtered_data %>%
+  filter(Timepoint %in% c("T1", "T2", "T3", "T4")) %>%
+  mutate(missing_count = rowSums(is.na(select(., all_of(pcl5_columns))))) %>%
+  filter(missing_count == 1) %>%
+  nrow()
+```
+
+```{r}
+# Maak een nieuwe dataset met alleen de overgebleven 2-4 missende deelnemers
+missing_two_to_four_pcl5_per_timepoint <- missing_one_to_four_pcl5_per_timepoint %>%
+  left_join(filtered_data %>%
+              filter(Timepoint %in% c("T1", "T2", "T3", "T4")) %>%
+              select(Castor.Participant.ID, Timepoint, all_of(pcl5_columns)),
+            by = c("Castor.Participant.ID", "Timepoint")) %>%
+  mutate(missing_count = rowSums(is.na(select(., all_of(pcl5_columns))))) %>%
+  filter(missing_count >= 2 & missing_count <= 4) %>%
+  arrange(Timepoint)
+
+# Print de lijst van deelnemers die nog 2-4 missende items hebben
+print(missing_two_to_four_pcl5_per_timepoint)
+
+# Totaal aantal deelnemers na de 1-missing imputatie
+nrow(missing_two_to_four_pcl5_per_timepoint)
+
+```
+
+# Stap 2: MICE voor deelnemers met 2 t/m 4 missende items
+```{r}
+# Check datatypes van PCL-5 voordat we MICE uitvoeren
+str(filtered_data %>%
+  filter(Timepoint %in% c("T1", "T2", "T3", "T4")) %>%
+  select(Castor.Participant.ID, Timepoint, all_of(pcl5_columns)))
+
+```
+
+```{r}
+# Converteer ALLE PCL-5 vragen naar numeric (zodat alles consistent is)
+filtered_data <- filtered_data %>%
+  mutate(across(all_of(pcl5_columns), ~ as.numeric(as.character(.))))
+
+# Controleer of alles nu correct is
+str(filtered_data %>%
+  filter(Timepoint %in% c("T1", "T2", "T3", "T4")) %>%
+  select(Castor.Participant.ID, Timepoint, all_of(pcl5_columns)))
+```
+
+```{r}
+# Select PCL-5 columns for questions 1 to 8
+pcl5_columns <- c("pcl5.1", "pcl5.2", "pcl5.3", "pcl5.4", 
+                  "pcl5.5", "pcl5.6", "pcl5.7", "pcl5.8")
+
+# Filter data to only include rows from T1, T2, T3, and T4
+filtered_data_pcl5 <- filtered_data %>%
+  filter(Timepoint %in% c("T1", "T2", "T3", "T4"))
+
+# Track missingness per participant for PCL-5 questions and divide per timepoint
+missing_pcl5_data <- filtered_data_pcl5 %>%
+  select(Castor.Participant.ID, Timepoint, all_of(pcl5_columns)) %>%
+  mutate(across(all_of(pcl5_columns), is.na)) %>%
+  rowwise() %>%
+  mutate(total_skipped = sum(c_across(all_of(pcl5_columns))),          
+         percent_skipped = total_skipped / length(pcl5_columns) * 100)
+
+# Filter only rows where at least one question was skipped
+missing_pcl5_data_filtered <- missing_pcl5_data %>%
+  filter(total_skipped > 0)
+
+# View missing data in a new window
+#View(missing_pcl5_data_filtered)
+
+# Summarize how many participants skipped how many questions, divided by timepoint
+skipped_pcl5_summary_per_timepoint <- missing_pcl5_data_filtered %>%
+  group_by(Timepoint, total_skipped) %>%
+  summarise(number_of_participants = n()) %>%
+  arrange(Timepoint, total_skipped)
+
+# Print the summary
+print(skipped_pcl5_summary_per_timepoint)
+``` 
+
+
+
+# Stap 2: Run MICE with Randomization Group and Timepoint as a Predictor
+```{r}
+# ------------------------------
+# Stap 1 t/m 6: MICE uitvoeren zoals eerder
+# ------------------------------
+
+# Stap 1: Maak een ruimer subset van T1–T4 met alle PCL-5 vragen (Q1–Q8) en Randomization.Group
+mice_data_pcl5 <- filtered_data %>%
+  filter(Timepoint %in% c("T1", "T2", "T3", "T4")) %>%
+  select(Castor.Participant.ID, Timepoint, Randomization.Group, all_of(pcl5_columns))
+
+# Stap 2: Zet variabelen om naar het juiste type (Timepoint en Randomization.Group als factor)
+mice_data_pcl5 <- mice_data_pcl5 %>%
+  mutate(
+    Randomization.Group = as.factor(Randomization.Group),
+    Timepoint = as.factor(Timepoint)
+  )
+
+# Stap 3: Definieer de MICE-methoden (we willen PCL-5 items imputeren met pmm)
+mice_methods_pcl5 <- make.method(mice_data_pcl5)
+mice_methods_pcl5[pcl5_columns] <- "pmm"  # Gebruik pmm voor alle PCL-5 vragen
+
+# Stap 4: Maak een predictorMatrix en zorg dat Castor.Participant.ID niet als predictor wordt gebruikt
+pred_pcl5 <- make.predictorMatrix(mice_data_pcl5)
+pred_pcl5[, "Castor.Participant.ID"] <- 0  
+pred_pcl5["Castor.Participant.ID", ] <- 0
+
+# Zet expliciet Timepoint en Randomization.Group als voorspellers voor de PCL-5 items
+for (col in pcl5_columns) {
+  pred_pcl5[col, "Timepoint"] <- 1
+  pred_pcl5[col, "Randomization.Group"] <- 1
+}
+
+# Stap 5: Voer multiple imputation uit met de "pmm" methode
+mice_imputed_pcl5 <- mice(
+  data = mice_data_pcl5,
+  method = mice_methods_pcl5,
+  predictorMatrix = pred_pcl5,
+  m = 5,       
+  maxit = 50,  
+  seed = 123
+)
+
+# Stap 6: Haal de eerste gecomplete dataset op
+mice_completed_pcl5 <- complete(mice_imputed_pcl5, 1)
+
+# ------------------------------
+# Voorbereiding: Voeg een unieke sleutel toe
+# ------------------------------
+filtered_data <- filtered_data %>%
+  mutate(key = paste0(Castor.Participant.ID, "_", Timepoint))
+
+mice_completed_pcl5 <- mice_completed_pcl5 %>%
+  mutate(key = paste0(Castor.Participant.ID, "_", Timepoint))
+
+# Zorg dat in je subset voor de imputatie ook de unieke sleutel staat:
+missing_two_to_four_pcl5_per_timepoint <- missing_two_to_four_pcl5_per_timepoint %>%
+  mutate(key = paste0(Castor.Participant.ID, "_", Timepoint))
+
+# ------------------------------
+# Stap 7: Merge de geimputeerde waarden terug in de hoofd-dataset
+# ------------------------------
+# We voegen de geimputeerde kolommen toe met een suffix, en werken vervolgens bij met coalesce()
+filtered_data <- filtered_data %>%
+  left_join(
+    mice_completed_pcl5 %>% 
+      select(key, all_of(pcl5_columns)) %>%
+      rename_with(~ paste0(.,"_imp"), all_of(pcl5_columns)),
+    by = "key"
+  ) %>%
+  mutate(
+    across(all_of(pcl5_columns),
+           ~ if_else(key %in% missing_two_to_four_pcl5_per_timepoint$key,
+                    coalesce(.x, get(paste0(cur_column(), "_imp"))),
+                    .x)
+    )
+  ) %>%
+  select(-ends_with("_imp"), -key)
+
+```
+
+# Final Check – Were PCL-5 Items Imputed Correctly?
+```{r}
+# Bekijk de scores voor de deelnemers die 2-4 missende items hadden, na imputatie
+filtered_data %>%
+  semi_join(missing_two_to_four_pcl5_per_timepoint, by = c("Castor.Participant.ID", "Timepoint")) %>%
+  select(Castor.Participant.ID, Timepoint, all_of(pcl5_columns), ends_with("_imputed")) %>%
+  print()
+
+```
+
+# Compare Pre- and Post-Imputation Values
+```{r}
+print(missing_two_to_four_pcl5_per_timepoint) # Voor imputatie
+
+filtered_data %>%
+  semi_join(missing_two_to_four_pcl5_per_timepoint, by = c("Castor.Participant.ID", "Timepoint")) %>%
+  select(Castor.Participant.ID, Timepoint, all_of(pcl5_columns)) %>%
+  print() # Na imputatie
+
+```
+
+# Verify MICE Method & Predictors Used
+```{r}
+# Bekijk de imputatie-instellingen voor de PCL-5
+print(mice_imputed_pcl5$method)
+
+# Bekijk de invloed van predictoren in het MICE-model voor de PCL-5
+print(mice_imputed_pcl5$predictorMatrix)
+
+
+```
+
+# double check:
+```{r}
+# Select PCL-5 columns for questions 1 to 8
+pcl5_columns <- c("pcl5.1", "pcl5.2", "pcl5.3", "pcl5.4", 
+                  "pcl5.5", "pcl5.6", "pcl5.7", "pcl5.8")
+
+# Filter data to only include rows from T1, T2, T3, and T4
+filtered_data_pcl5 <- filtered_data %>%
+  filter(Timepoint %in% c("T1", "T2", "T3", "T4"))
+
+# Track missingness per participant for PCL-5 questions and divide per timepoint
+missing_pcl5_data <- filtered_data_pcl5 %>%
+  select(Castor.Participant.ID, Timepoint, all_of(pcl5_columns)) %>%
+  mutate(across(all_of(pcl5_columns), is.na)) %>%
+  rowwise() %>%
+  mutate(total_skipped = sum(c_across(all_of(pcl5_columns))),          
+         percent_skipped = total_skipped / length(pcl5_columns) * 100)
+
+# Filter only rows where at least one question was skipped
+missing_pcl5_data_filtered <- missing_pcl5_data %>%
+  filter(total_skipped > 0)
+
+# View missing data in a new window
+#View(missing_pcl5_data_filtered)
+
+# Summarize how many participants skipped how many questions, divided by timepoint
+skipped_pcl5_summary_per_timepoint <- missing_pcl5_data_filtered %>%
+  group_by(Timepoint, total_skipped) %>%
+  summarise(number_of_participants = n()) %>%
+  arrange(Timepoint, total_skipped)
+
+# Print the summary
+print(skipped_pcl5_summary_per_timepoint)
+```
+
+
+
+# kijk of er voor de K10 inderdaad alleen items missen op t2 en dat deze deelnemers dan alle items missen:
+```{r}
+# K10
+# Select K10 columns (items 1 to 10)
+k10_columns <- c("k10.01", "k10.02", "k10.03", "k10.04", 
+                 "k10.05", "k10.06", "k10.07", "k10.08",
+                 "k10.09", "k10.10")
+
+# Filter data to only include rows from T1, T2, T3, and T4
+filtered_data_k10 <- filtered_data %>%
+  filter(Timepoint %in% c("T0", "T2"))
+
+# Track missingness per participant for K10 questions and divide per timepoint
+missing_k10_data <- filtered_data_k10 %>%
+  # Keep only the ID, Timepoint, and the K10 item columns
+  select(Castor.Participant.ID, Timepoint, all_of(k10_columns)) %>%
+  # Convert each K10 item to TRUE/FALSE for missingness
+  mutate(across(all_of(k10_columns), is.na)) %>%
+  # Operate row by row to compute how many items were skipped
+  rowwise() %>%
+  mutate(
+    total_skipped = sum(c_across(all_of(k10_columns))),
+    percent_skipped = total_skipped / length(k10_columns) * 100
+  ) %>%
+  ungroup()
+
+# Filter to rows where at least one item was skipped
+missing_k10_data_filtered <- missing_k10_data %>%
+  filter(total_skipped > 0)
+
+# Summarize how many participants skipped how many K10 questions, by timepoint
+skipped_k10_summary_per_timepoint <- missing_k10_data_filtered %>%
+  group_by(Timepoint, total_skipped) %>%
+  summarise(number_of_participants = n(), .groups = "drop") %>%
+  arrange(Timepoint, total_skipped)
+
+# Print the summary
+print(skipped_k10_summary_per_timepoint)
+```
+
+
+# #################################################
+
+
+# Save the merged and filtered dataset with imputations (but without sumscores and eq-5d-5l-index)
+# Specify the directory where you want to save the merged data
+```{r}
+output_directory_included <- "file path to where you want to save dataset/2025 merged and cleaned"
+```
+
+# Create the directory if it doesn't exist
+```{r}
+if (!dir.exists(output_directory_included)) {
+  dir.create(output_directory_included, recursive = TRUE)
+}
+```
+
+# Save the cleaned dataset (merged and without excluded participants) in the specified directory
+```{r}
+#write.csv(summed_data, file.path(output_directory_included, 'merged_t0_t4_data_without_sumscores_without_excluded_participants.simple.code.csv'), row.names = FALSE)
+```
+
+# Confirm the file was saved
+```{r}
+if (file.exists(file.path(output_directory_included, 'merged_t0_t4_data_without_sumscores_without_excluded_participants.simple.code.csv'))) {
+  print("Dataset T0-T4 without excluded participants saved successfully.")
+} else {
+  stop("Dataset T0-T4 without excluded participants could not be saved.")
+}
+```
+
+
+# ##############################
+
+# ADD SUMSCORES
+
+
+# everything has been imputed, now we can calculate the sumscores.
+
+# Function to calculate sum scores and add baseline scores for all timepoints
+# To ensure that you only have a sum score of 0 when someone has answered all items with a score of 0, and that the sum remains NA for participants who missed the questionnaire, take the following steps:
+# Check if a participant has answered all items.
+# If no answer has been given to any item (all values are NA), the sum score should be NA.
+# Only if all answers have been filled in and the total is 0, the participant will receive a sum score of 0.
+
+
+```{r}
+# Function to calculate sum scores and add baseline scores for all timepoints (excluding K10)
+calculate_sum_and_baseline <- function(data) {
+  
+  # Define column groups
+  phq9_columns <- c("phq9.01", "phq9.02", "phq9.03", "phq9.04", 
+                    "phq9.05", "phq9.06", "phq9.07", "phq9.08", "phq9.09")
+  gad7_columns <- c("gad7.1", "gad7.2", "gad7.3", "gad7.4", "gad7.5", "gad7.6", "gad7.7")
+  pcl5_columns <- c("pcl5.1", "pcl5.2", "pcl5.3", "pcl5.4", "pcl5.5", "pcl5.6", "pcl5.7", "pcl5.8")
+
+  # Convert relevant columns to numeric
+  data[phq9_columns] <- lapply(data[phq9_columns], as.numeric)
+  data[gad7_columns] <- lapply(data[gad7_columns], as.numeric)
+  data[pcl5_columns] <- lapply(data[pcl5_columns], as.numeric)
+
+  # Function to calculate sum score with strict NA handling
+  compute_sum_score <- function(x) {
+    if (all(is.na(x))) return(NA_real_)  # If all items are missing, return NA
+    if (any(is.na(x))) return(NA_real_)  # If at least one item is missing, return NA
+    sum(x, na.rm = TRUE)  # Otherwise, calculate sum normally
+  }
+
+  # Create a new dataset with sum scores
+  summed_data <- data %>%
+    rowwise() %>%
+    mutate(
+      phq9_sum_score = compute_sum_score(c_across(all_of(phq9_columns))),
+      gad7_sum_score = compute_sum_score(c_across(all_of(gad7_columns))),
+      pcl5_sum_score = compute_sum_score(c_across(all_of(pcl5_columns))),
+      phq_ads_sum_score = phq9_sum_score + gad7_sum_score
+    ) %>%
+    ungroup()
+
+  # Add baseline scores (T1 values)  
+  summed_data <- summed_data %>%
+    group_by(Castor.Participant.ID) %>%
+    mutate(
+      phq9_baseline_score = ifelse(Timepoint == "T1", phq9_sum_score, first(na.omit(phq9_sum_score[Timepoint == "T1"]))),
+      gad7_baseline_score = ifelse(Timepoint == "T1", gad7_sum_score, first(na.omit(gad7_sum_score[Timepoint == "T1"]))),
+      pcl5_baseline_score = ifelse(Timepoint == "T1", pcl5_sum_score, first(na.omit(pcl5_sum_score[Timepoint == "T1"]))),
+      phq_ads_baseline_score = ifelse(Timepoint == "T1", phq_ads_sum_score, first(na.omit(phq_ads_sum_score[Timepoint == "T1"])))
+    ) %>%
+    ungroup()
+
+  # Set all scores to NA for T0
+  summed_data <- summed_data %>%
+    mutate(across(ends_with("sum_score"), ~ ifelse(Timepoint == "T0", NA_real_, .))) %>%
+    mutate(across(ends_with("baseline_score"), ~ ifelse(Timepoint == "T0", NA_real_, .)))
+
+  return(summed_data)
+}
+
+# Apply function and create a new dataset
+summed_data <- calculate_sum_and_baseline(filtered_data)
+
+
+```
+
+
+```{r}
+# Function to calculate K10 sum score and baseline (T0)
+calculate_k10_scores <- function(data) {
+  
+  # Define K10 columns
+  k10_columns <- c("k10.01", "k10.02", "k10.03", "k10.04", "k10.05", 
+                   "k10.06", "k10.07", "k10.08", "k10.09", "k10.10")
+
+  # Convert K10 items to numeric
+  data[k10_columns] <- lapply(data[k10_columns], as.numeric)
+
+  # Function to calculate sum score with strict NA handling
+  compute_sum_score <- function(x) {
+    if (all(is.na(x))) return(NA_real_)  # If all items are missing, return NA
+    if (any(is.na(x))) return(NA_real_)  # If at least one item is missing, return NA
+    sum(x, na.rm = TRUE)  # Otherwise, calculate sum normally
+  }
+
+  # Calculate sum score for K10
+  data <- data %>%
+    rowwise() %>%
+    mutate(k10_sum_score = compute_sum_score(c_across(all_of(k10_columns)))) %>%
+    ungroup()
+
+  # Add K10 baseline score from T0
+  data <- data %>%
+    group_by(Castor.Participant.ID) %>%
+    mutate(k10_baseline_score = ifelse(Timepoint == "T0", k10_sum_score, first(na.omit(k10_sum_score[Timepoint == "T0"])))) %>%
+    ungroup()
+
+  # Ensure sum score is only available for T0 and T2 (not T1, T3, T4)
+  data <- data %>%
+    mutate(k10_sum_score = ifelse(Timepoint %in% c("T1", "T3", "T4"), NA_real_, k10_sum_score)) %>%
+
+  return(data)
+}
+
+# Apply function and update the summed_data dataset
+summed_data <- calculate_k10_scores(summed_data)
+
+```
+
+
+# View the first few rows to check the result
+```{r}
+head(summed_data[, c("Timepoint", "phq9_sum_score", "phq9_baseline_score", "gad7_sum_score", "gad7_baseline_score", "phq_ads_sum_score", "phq_ads_baseline_score", "pcl5_sum_score", "pcl5_baseline_score", "k10_sum_score", "k10_baseline_score")])
+```
+
+# View the merged dataset with the sumscores
+#```{r}
+#View(summed_data)
+#```
+
+
+# View the merged dataset with the indexscores
+#```{r}
+#View(summed_data)
+#```
+
+# ##############################
+
+# ADD TOTAL DWM MODULES COMPLETED
+```{r}
+# Create a new column counting the number of completed DWM modules (excluding introduction)
+summed_data <- summed_data %>%
+  mutate(DWM_modules_completed = completed.module.1 + completed.module.2 + 
+                                 completed.module.3 + completed.module.4 + 
+                                 completed.module.5)
+```
+
+# ADD TOTAL PM+ SESSIONS COMPLETED
+```{r}
+# Bereken het aantal voltooide PM+ sessies (waar antwoordoptie 0 = "Yes")
+summed_data <- summed_data %>%
+  mutate(
+    # Als ALLE sessies NA zijn, dan blijft de nieuwe kolom ook NA
+    PM_sessions_completed = ifelse(rowSums(!is.na(across(c(PM.session.1, PM.session.2, PM.session.3, 
+                                                           PM.session.4, PM.session.5)))) == 0, 
+                                   NA, 
+                                   # Anders tellen we het aantal keer dat iemand "Yes" (0) heeft ingevuld
+                                   rowSums(across(c(PM.session.1, PM.session.2, PM.session.3, 
+                                                    PM.session.4, PM.session.5), ~ . == 0), na.rm = TRUE))
+  )
+```
+
+# View the dataset
+```{r}
+#View(summed_data)
+```
+
+
+# Save the merged dataset with the sumscores and eq-5d-5l-index
+# Specify the directory where you want to save the merged data
+```{r}
+output_directory_included <- "file path to where you want to save dataset/2025 merged and cleaned"
+```
+
+# Create the directory if it doesn't exist
+```{r}
+if (!dir.exists(output_directory_included)) {
+  dir.create(output_directory_included, recursive = TRUE)
+}
+```
+
+# Save the summed dataset (merged with sumscores) in the specified directory
+```{r}
+#write.csv(summed_data, file.path(output_directory_included, 'merged_t0_t4_data_sumscores_without_excluded_participants.simple.code.csv'), row.names = FALSE)
+```
+
+# Confirm the file was saved
+```{r}
+if (file.exists(file.path(output_directory_included, 'merged_t0_t4_data_sumscores_without_excluded_participants.simple.code.csv'))) {
+  print("Dataset T0-T4 sumscores without excluded participants saved successfully.")
+} else {
+  stop("Dataset T0-T4 sumscores without excluded participants could not be saved.")
+}
+```
+
+
+
+
+
+
