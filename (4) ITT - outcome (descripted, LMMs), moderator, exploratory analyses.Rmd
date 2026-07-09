@@ -6112,7 +6112,7 @@ library(dplyr)
 library(tidyr)
 
 # Selecteer PHQ-9 en GAD-7 items op T1
-phq_ads_items <- c(paste0("phq9.", sprintf("%02d", 1:10)), paste0("gad7.", 1:7))
+phq_ads_items <- c(paste0("phq9.", sprintf("%02d", 1:9)), paste0("gad7.", 1:7))
 
 t1_items <- summed_data %>%
   filter(Timepoint == "T1") %>%
@@ -6276,7 +6276,7 @@ library(psych)
 library(dplyr)
 library(tidyr)
 
-phq_ads_items <- c(paste0("phq9.", sprintf("%02d", 1:10)), paste0("gad7.", 1:7))
+phq_ads_items <- c(paste0("phq9.", sprintf("%02d", 1:9)), paste0("gad7.", 1:7))
 
 t1_items <- summed_data %>%
   filter(Timepoint == "T1") %>%
@@ -6414,7 +6414,7 @@ library(psych)
 library(dplyr)
 library(tidyr)
 
-phq_ads_items <- c(paste0("phq9.", sprintf("%02d", 1:10)), paste0("gad7.", 1:7))
+phq_ads_items <- c(paste0("phq9.", sprintf("%02d", 1:9)), paste0("gad7.", 1:7))
 
 t1_items <- summed_data %>%
   filter(Timepoint == "T1") %>%
